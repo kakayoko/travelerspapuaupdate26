@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Home,
   Info,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
   LogOut,
@@ -533,6 +534,17 @@ export function PortalPage() {
                     placeholder="••••••••"
                     className="w-full px-3.5 py-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1687C9]"
                   />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500">{t('forgot.login_hint')}</span>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/lupa-password?from=portal')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[11px] font-semibold text-[#1687C9] hover:text-[#123B67] cursor-pointer transition-colors"
+                  >
+                    <KeyRound className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>{t('forgot.login_btn')}</span>
+                  </button>
                 </div>
                 <button
                   type="submit"

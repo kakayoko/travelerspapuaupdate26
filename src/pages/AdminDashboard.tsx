@@ -50,6 +50,7 @@ import type {
   ExpenseRecord,
   GalleryItem,
   GuestProfile,
+  PasswordResetRequest,
   PaymentTransaction,
   PermissionKey,
   RefundRecord,
@@ -181,6 +182,7 @@ export function AdminDashboard() {
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [passwordResets, setPasswordResets] = useState<PasswordResetRequest[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
 
   // Global search
@@ -357,12 +359,13 @@ export function AdminDashboard() {
     if (authUser.role_slug === 'super_admin') {
       tasks.push(
         Promise.all([
-          safeGet<{ users: User[]; roles: Role[] }>('/api/admin/users'),
+          safeGet<{ users: User[]; roles: Role[]; password_resets?: PasswordResetRequest[] }>('/api/admin/users'),
           safeGet<{ logs: ActivityLog[] }>('/api/admin/logs'),
         ]).then(([uRes, lRes]) => {
           if (uRes) {
             setUsers(uRes.users);
             setRoles(uRes.roles);
+            setPasswordResets(uRes.password_resets || []);
           }
           if (lRes) setLogs(lRes.logs);
         })
@@ -543,12 +546,15 @@ export function AdminDashboard() {
                 {items.map((item) => {
                   const Icon = item.icon;
                   const active = activeTab === item.key;
+                  const pendingResetsCount = passwordResets.filter((r) => r.status === 'pending').length;
                   const badge =
                     item.key === 'payments' && stats?.pending_payments_count
                       ? stats.pending_payments_count
                       : item.key === 'approvals' && stats
                         ? stats.pending_reports + stats.pending_agents
-                        : 0;
+                        : item.key === 'users'
+                          ? pendingResetsCount
+                          : 0;
                   return (
                     <button
                       key={item.key}
@@ -1039,6 +1045,7 @@ export function AdminDashboard() {
                 galleries={galleries}
                 testimonials={testimonials}
                 messages={messages}
+                isSuperAdmin={isSuperAdmin}
                 authToken={authToken}
                 onRefresh={handleFullRefresh}
               />
@@ -1048,6 +1055,7 @@ export function AdminDashboard() {
               <AdminUsersTab
                 users={users}
                 roles={roles}
+                passwordResets={passwordResets}
                 currentUserId={authUser.id}
                 authToken={authToken}
                 onRefresh={handleFullRefresh}

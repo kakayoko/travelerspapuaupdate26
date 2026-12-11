@@ -13,6 +13,7 @@ import { ContactPage } from './pages/ContactPage';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { PortalPage } from './pages/PortalPage';
 import { TicketVerifyPage } from './pages/TicketVerifyPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 
 function AppRouter() {
   const { currentPath, loading } = useApp();
@@ -24,6 +25,10 @@ function AppRouter() {
 
   if (cleanPath === '/portal' || cleanPath.startsWith('/portal/')) {
     return <PortalPage />;
+  }
+
+  if (cleanPath === '/lupa-password' || cleanPath.startsWith('/lupa-password/')) {
+    return <ForgotPasswordPage />;
   }
 
   let pageContent: React.ReactNode = <HomePage />;

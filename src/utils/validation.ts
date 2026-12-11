@@ -104,6 +104,28 @@ export function validateContactInput(input: Partial<ContactInput>): ValidationRe
   return { valid: Object.keys(errors).length === 0, errors };
 }
 
+export function validateContactMessageEdit(input: Partial<ContactInput>): ValidationResult {
+  const errors: Record<string, string> = {};
+
+  if (!input.name || input.name.trim().length < 2) {
+    errors.name = 'Nama pengirim minimal 2 karakter.';
+  }
+  if (!input.email || !EMAIL_REGEX.test(input.email.trim())) {
+    errors.email = 'Alamat email tidak valid.';
+  }
+  if (!input.whatsapp || !PHONE_REGEX.test(input.whatsapp.trim())) {
+    errors.whatsapp = 'Nomor WhatsApp tidak valid.';
+  }
+  if (!input.subject || input.subject.trim().length < 3) {
+    errors.subject = 'Subjek pesan minimal 3 karakter.';
+  }
+  if (!input.message || input.message.trim().length < 3) {
+    errors.message = 'Isi pesan minimal 3 karakter.';
+  }
+
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
 export function validateEbookOrderInput(input: Partial<EbookOrderInput>): ValidationResult {
   const errors: Record<string, string> = {};
 
@@ -241,6 +263,106 @@ export function canDeleteUser(
     }
   }
   return { allowed: true };
+}
+
+export function validateUserEditInput(input: {
+  name?: string;
+  email?: string;
+  phone?: string;
+  role_id?: number;
+}): ValidationResult {
+  const errors: Record<string, string> = {};
+  if (!input.name || input.name.trim().length < 2) {
+    errors.name = 'Nama lengkap minimal 2 karakter.';
+  }
+  if (!input.email || !EMAIL_REGEX.test(input.email.trim())) {
+    errors.email = 'Format email tidak valid.';
+  }
+  if (input.phone && input.phone.trim().length > 0 && !PHONE_REGEX.test(input.phone.trim())) {
+    errors.phone = 'Nomor HP / WhatsApp tidak valid (8–22 digit).';
+  }
+  if (!input.role_id || Number(input.role_id) <= 0) {
+    errors.role_id = 'Pilih role pengguna.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function canDeleteUserPassword(
+  users: Pick<User, 'id' | 'role_slug' | 'is_active'>[],
+  targetId: number,
+  actingUserId: number
+): { allowed: boolean; reason?: string } {
+  const target = users.find((u) => u.id === targetId);
+  if (!target) {
+    return { allowed: false, reason: 'User tidak ditemukan.' };
+  }
+  if (target.id === actingUserId) {
+    return { allowed: false, reason: 'Tidak dapat menghapus password akun yang sedang Anda gunakan.' };
+  }
+  if (target.role_slug === 'super_admin') {
+    const remainingSuperAdmins = users.filter((u) => u.role_slug === 'super_admin' && u.is_active && u.id !== target.id);
+    if (remainingSuperAdmins.length === 0) {
+      return { allowed: false, reason: 'Tidak dapat menghapus password satu-satunya Super Admin aktif.' };
+    }
+  }
+  return { allowed: true };
+}
+
+export function validatePasswordResetRequestInput(input: {
+  requester_name?: string;
+  email?: string;
+  whatsapp?: string;
+}): ValidationResult {
+  const errors: Record<string, string> = {};
+  if (!input.requester_name || input.requester_name.trim().length < 2) {
+    errors.requester_name = 'Nama lengkap minimal 2 karakter.';
+  }
+  if (!input.email || !EMAIL_REGEX.test(input.email.trim())) {
+    errors.email = 'Masukkan alamat email akun yang valid.';
+  }
+  if (!input.whatsapp || !PHONE_REGEX.test(input.whatsapp.trim())) {
+    errors.whatsapp = 'Masukkan nomor WhatsApp aktif (8–22 digit).';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validatePasswordResetConfirmInput(input: {
+  email?: string;
+  reset_code?: string;
+  new_password?: string;
+  confirm_password?: string;
+}): ValidationResult {
+  const errors: Record<string, string> = {};
+  if (!input.email || !EMAIL_REGEX.test(input.email.trim())) {
+    errors.email = 'Format email tidak valid.';
+  }
+  if (!input.reset_code || input.reset_code.trim().length < 4) {
+    errors.reset_code = 'Masukkan kode izin reset dari WhatsApp Super Admin.';
+  }
+  if (!input.new_password || String(input.new_password).length < 8) {
+    errors.new_password = 'Password baru minimal 8 karakter.';
+  }
+  if (input.confirm_password !== undefined && input.new_password !== input.confirm_password) {
+    errors.confirm_password = 'Konfirmasi password tidak cocok.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function buildPasswordResetWhatsAppMessage(params: {
+  requesterName: string;
+  email: string;
+  resetCode: string;
+  portalUrl?: string;
+}): string {
+  const lines = [
+    `Halo ${params.requesterName},`,
+    `Permintaan reset password akun Travelerspapua (${params.email}) telah disetujui oleh Super Admin.`,
+    `Kode izin buat password baru Anda: *${params.resetCode}*`,
+    'Silakan buka halaman Lupa Password, pilih tab "Buat Password Baru", lalu masukkan kode tersebut (berlaku 24 jam).',
+    ...(params.portalUrl ? [`Link portal: ${params.portalUrl}`] : []),
+    'Terima kasih — Super Admin Travelerspapua',
+  ];
+  return lines.join('\n');
 }
 
 export function generateBookingCode(now = new Date(), randomSuffix?: string): string {

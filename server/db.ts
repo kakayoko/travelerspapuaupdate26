@@ -17,6 +17,7 @@ import type {
   GalleryItem,
   GuestProfile,
   NotificationItem,
+  PasswordResetRequest,
   PaymentTransaction,
   PermissionKey,
   RefundRecord,
@@ -77,6 +78,7 @@ export interface DatabaseSchema {
   contact_messages: ContactMessage[];
   website_settings: WebsiteSettings;
   translations: TranslationOverrides;
+  password_resets: PasswordResetRequest[];
   activity_logs: ActivityLog[];
 }
 
@@ -1095,6 +1097,7 @@ function createSeedData(): DatabaseSchema {
     contact_messages,
     website_settings,
     translations: {},
+    password_resets: [],
     activity_logs,
   };
 }
@@ -1526,6 +1529,18 @@ export function getDb(): DatabaseSchema {
     parsed.website_settings.default_agent_commission_rate =
       parsed.website_settings.default_agent_commission_rate ?? 10;
     dbChanged = true;
+  }
+
+  if (!Array.isArray(parsed.password_resets)) {
+    parsed.password_resets = [];
+    dbChanged = true;
+  }
+
+  for (const u of parsed.users || []) {
+    if (!u.phone && (u.email === 'superadmin@travelerspapua.com' || u.email === 'admin@travelerspapua.com')) {
+      u.phone = '+628214959955';
+      dbChanged = true;
+    }
   }
 
   applySeedTranslations(parsed);

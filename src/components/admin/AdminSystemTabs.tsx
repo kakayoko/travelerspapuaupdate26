@@ -1,8 +1,28 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Download, Plus, Search, Trash2, UserPlus, Users } from 'lucide-react';
+import {
+  CheckCircle2,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LockKeyhole,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  UserPlus,
+  Users,
+  XCircle,
+} from 'lucide-react';
 import type {
   ActivityLog,
   LocaleCode,
+  PasswordResetRequest,
   PaymentBankAccount,
   PermissionKey,
   Role,
@@ -12,7 +32,14 @@ import type {
   WebsiteSettings,
 } from '../../types';
 import { BASE_TRANSLATIONS, SUPPORTED_LANGUAGES } from '../../utils/i18n';
-import { canDeleteUser, summarizeRegisteredUsers } from '../../utils/validation';
+import {
+  buildPasswordResetWhatsAppMessage,
+  buildWhatsAppLink,
+  canDeleteUser,
+  canDeleteUserPassword,
+  summarizeRegisteredUsers,
+} from '../../utils/validation';
+import { ConfirmDeleteModal, ResponsiveModal } from '../common/ResponsiveModal';
 import { FileUploadButton } from './FileUploadButton';
 
 const ALL_PERM_LIST: { key: PermissionKey; label: string }[] = [
@@ -45,45 +72,143 @@ const ROLE_BADGE_LABEL: Record<RoleSlug, string> = {
   guest: 'Tamu / Guest',
 };
 
+const ROLE_BADGE_CLASS: Record<RoleSlug, string> = {
+  super_admin: 'bg-[#0B1526] text-sky-300 border-slate-700',
+  admin: 'bg-sky-50 text-[#123B67] border-sky-200',
+  agent: 'bg-teal-50 text-teal-800 border-teal-200',
+  guest: 'bg-slate-100 text-slate-700 border-slate-200',
+};
+
+const RESET_STATUS_META: Record<
+  PasswordResetRequest['status'],
+  { label: string; badgeClass: string }
+> = {
+  pending: {
+    label: 'Menunggu Super Admin',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  approved: {
+    label: 'Kode Reset Aktif',
+    badgeClass: 'bg-sky-50 text-[#123B67] border-sky-200',
+  },
+  completed: {
+    label: 'Password Sudah Diubah',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  },
+  rejected: {
+    label: 'Ditolak',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+  },
+};
+
+type RoleFilterValue = 'all' | 'admin_agent' | RoleSlug;
+
+function generateReadablePassword(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  let out = 'TP-';
+  for (let i = 0; i < 8; i += 1) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
 export function AdminUsersTab({
   users,
   roles,
+  passwordResets = [],
   currentUserId,
   authToken,
   onRefresh,
 }: {
   users: User[];
   roles: Role[];
+  passwordResets?: PasswordResetRequest[];
   currentUserId: number;
   authToken: string;
   onRefresh: () => Promise<void>;
 }) {
-  const [form, setForm] = useState({ name: '', email: '', password: '', role_id: 2 });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', password: '', role_id: 2 });
   const [pwForm, setPwForm] = useState({ current_password: '', new_password: '' });
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | RoleSlug>('all');
+  const [roleFilter, setRoleFilter] = useState<RoleFilterValue>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
+  const [busyResetId, setBusyResetId] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  // Super Admin Modals
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editUserForm, setEditUserForm] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    role_id: 2,
+    is_active: true,
+  });
+
+  const [pwModalUser, setPwModalUser] = useState<{ user: User; resolveRequestId?: number } | null>(null);
+  const [pwModalInput, setPwModalInput] = useState('');
+  const [showModalPw, setShowModalPw] = useState(false);
+  const [pwSavedDone, setPwSavedDone] = useState<{ user: User; passwordPlain: string } | null>(null);
+
+  const [deletePwTarget, setDeletePwTarget] = useState<User | null>(null);
+  const [deleteUserTarget, setDeleteUserTarget] = useState<User | null>(null);
+
+  const [waResetModal, setWaResetModal] = useState<PasswordResetRequest | null>(null);
+  const [waTargetInput, setWaTargetInput] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const adminRole = roles.find((r) => r.slug === 'admin');
   const summary = useMemo(() => summarizeRegisteredUsers(users), [users]);
   const agentUsersCount = useMemo(() => users.filter((u) => u.role_slug === 'agent').length, [users]);
   const guestUsersCount = useMemo(() => users.filter((u) => u.role_slug === 'guest').length, [users]);
   const staffAdminCount = useMemo(() => users.filter((u) => u.role_slug === 'admin').length, [users]);
+  const adminAndAgentCount = staffAdminCount + agentUsersCount;
+  const pendingResetsCount = useMemo(
+    () => passwordResets.filter((r) => r.status === 'pending').length,
+    [passwordResets]
+  );
+
+  const activeResetByEmail = useMemo(() => {
+    const map = new Map<string, PasswordResetRequest>();
+    const now = Date.now();
+    for (const r of passwordResets) {
+      if (r.status === 'approved' && r.reset_code && (!r.expires_at || new Date(r.expires_at).getTime() > now)) {
+        const key = r.email.toLowerCase();
+        if (!map.has(key)) map.set(key, r);
+      }
+    }
+    return map;
+  }, [passwordResets]);
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return users.filter((u) => {
-      if (roleFilter !== 'all' && u.role_slug !== roleFilter) return false;
+      if (roleFilter === 'admin_agent') {
+        if (u.role_slug !== 'admin' && u.role_slug !== 'agent') return false;
+      } else if (roleFilter !== 'all' && u.role_slug !== roleFilter) {
+        return false;
+      }
       if (statusFilter === 'active' && !u.is_active) return false;
       if (statusFilter === 'inactive' && u.is_active) return false;
-      if (q && !u.name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !u.name.toLowerCase().includes(q) &&
+        !u.email.toLowerCase().includes(q) &&
+        !(u.phone || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
   }, [users, searchQuery, roleFilter, statusFilter]);
+
+  const getConfirmPortalUrl = (req: PasswordResetRequest) => {
+    if (typeof window === 'undefined') return undefined;
+    const portalFrom = req.user_role_slug === 'guest' || req.account_type_hint === 'guest' ? 'portal' : 'admin';
+    return `${window.location.origin}/lupa-password?from=${portalFrom}&step=confirm&email=${encodeURIComponent(req.email)}&code=${encodeURIComponent(req.reset_code || '')}`;
+  };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,16 +223,117 @@ export function AdminUsersTab({
       setFeedback({ type: 'error', text: json.error || 'Gagal membuat akun user baru.' });
       return;
     }
-    setForm({ name: '', email: '', password: '', role_id: 2 });
+    setForm({ name: '', email: '', phone: '', password: '', role_id: 2 });
     setFeedback({ type: 'success', text: `User ${json.user?.name || ''} berhasil ditambahkan.` });
     await onRefresh();
   };
 
-  const handleDeleteUser = async (target: User) => {
+  const openEditUserModal = (target: User) => {
+    setEditingUser(target);
+    setEditUserForm({
+      name: target.name,
+      email: target.email,
+      phone: target.phone || '',
+      role_id: target.role_id,
+      is_active: target.is_active,
+    });
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
     setFeedback(null);
-    setBusyUserId(target.id);
+    setBusyUserId(editingUser.id);
     try {
-      const res = await fetch(`/api/admin/users/${target.id}`, {
+      const res = await fetch(`/api/admin/users/${editingUser.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify(editUserForm),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Gagal memperbarui data user.' });
+        return;
+      }
+      setEditingUser(null);
+      setFeedback({ type: 'success', text: `Data akun ${json.user?.name || editingUser.name} berhasil diperbarui.` });
+      await onRefresh();
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const openPasswordModal = (target: User, resolveRequestId?: number) => {
+    setPwModalUser({ user: target, resolveRequestId });
+    setPwModalInput('');
+    setShowModalPw(false);
+    setPwSavedDone(null);
+  };
+
+  const handleSaveUserPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pwModalUser) return;
+    setFeedback(null);
+    setBusyUserId(pwModalUser.user.id);
+    try {
+      const res = await fetch(`/api/admin/users/${pwModalUser.user.id}/password`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({
+          new_password: pwModalInput,
+          resolve_request_id: pwModalUser.resolveRequestId,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Gagal mengubah password user.' });
+        return;
+      }
+      setPwSavedDone({ user: json.user || pwModalUser.user, passwordPlain: pwModalInput });
+      setFeedback({
+        type: 'success',
+        text: json.message || `Password akun ${pwModalUser.user.name} berhasil diubah.`,
+      });
+      await onRefresh();
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleConfirmDeletePassword = async () => {
+    if (!deletePwTarget) return;
+    setFeedback(null);
+    setBusyUserId(deletePwTarget.id);
+    try {
+      const res = await fetch(`/api/admin/users/${deletePwTarget.id}/password`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Gagal menghapus password user.' });
+        return;
+      }
+      const deletedName = deletePwTarget.name;
+      setDeletePwTarget(null);
+      setFeedback({
+        type: 'success',
+        text:
+          json.message ||
+          `Password akun ${deletedName} telah dihapus. Akun terkunci sampai password baru ditetapkan.`,
+      });
+      await onRefresh();
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteUserTarget) return;
+    setFeedback(null);
+    setBusyUserId(deleteUserTarget.id);
+    try {
+      const res = await fetch(`/api/admin/users/${deleteUserTarget.id}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${authToken}` },
       });
@@ -116,8 +342,10 @@ export function AdminUsersTab({
         setFeedback({ type: 'error', text: json.error || 'Gagal menghapus user.' });
         return;
       }
-      setConfirmDeleteId(null);
-      setFeedback({ type: 'success', text: `Akun user ${target.name} (${target.email}) telah dihapus.` });
+      const deletedName = deleteUserTarget.name;
+      const deletedEmail = deleteUserTarget.email;
+      setDeleteUserTarget(null);
+      setFeedback({ type: 'success', text: `Akun user ${deletedName} (${deletedEmail}) telah dihapus.` });
       await onRefresh();
     } finally {
       setBusyUserId(null);
@@ -145,6 +373,100 @@ export function AdminUsersTab({
       await onRefresh();
     } finally {
       setBusyUserId(null);
+    }
+  };
+
+  const handleIssueUserResetCode = async (target: User) => {
+    setFeedback(null);
+    setBusyUserId(target.id);
+    try {
+      const res = await fetch(`/api/admin/users/${target.id}/issue-reset-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ whatsapp: target.phone || '' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Gagal menerbitkan kode reset WhatsApp.' });
+        return;
+      }
+      setWaResetModal(json.reset_request);
+      setWaTargetInput(json.reset_request?.whatsapp || target.phone || '');
+      setCopiedCode(false);
+      setFeedback({
+        type: 'success',
+        text: `Kode reset ${json.reset_request?.reset_code || ''} diterbitkan untuk ${target.email}.`,
+      });
+      await onRefresh();
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleApproveResetRequest = async (req: PasswordResetRequest) => {
+    setFeedback(null);
+    setBusyResetId(req.id);
+    try {
+      const res = await fetch(`/api/admin/password-resets/${req.id}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Gagal menyetujui permintaan reset password.' });
+        return;
+      }
+      setWaResetModal(json.reset_request);
+      setWaTargetInput(json.reset_request?.whatsapp || req.whatsapp);
+      setCopiedCode(false);
+      setFeedback({
+        type: 'success',
+        text: `Kode izin buat password baru (${json.reset_request?.reset_code}) siap dikirim ke WhatsApp ${req.whatsapp}.`,
+      });
+      await onRefresh();
+    } finally {
+      setBusyResetId(null);
+    }
+  };
+
+  const handleRejectResetRequest = async (req: PasswordResetRequest) => {
+    setFeedback(null);
+    setBusyResetId(req.id);
+    try {
+      const res = await fetch(`/api/admin/password-resets/${req.id}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ reason: 'Verifikasi tidak sesuai data akun.' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: json.error || 'Gagal menolak permintaan reset password.' });
+        return;
+      }
+      setFeedback({ type: 'success', text: `Permintaan ${req.request_code} ditandai ditolak.` });
+      await onRefresh();
+    } finally {
+      setBusyResetId(null);
+    }
+  };
+
+  const handleDeleteResetRequest = async (req: PasswordResetRequest) => {
+    setFeedback(null);
+    setBusyResetId(req.id);
+    try {
+      const res = await fetch(`/api/admin/password-resets/${req.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: 'Gagal menghapus riwayat permintaan reset.' });
+        return;
+      }
+      setFeedback({ type: 'success', text: `Riwayat permintaan ${req.request_code} dihapus.` });
+      await onRefresh();
+    } finally {
+      setBusyResetId(null);
     }
   };
 
@@ -198,22 +520,35 @@ export function AdminUsersTab({
     }
     setPwForm({ current_password: '', new_password: '' });
     setFeedback({ type: 'success', text: 'Password akun Anda berhasil diperbarui.' });
+    await onRefresh();
   };
+
+  const waModalPreviewMsg =
+    waResetModal && waResetModal.reset_code
+      ? buildPasswordResetWhatsAppMessage({
+          requesterName: waResetModal.requester_name,
+          email: waResetModal.email,
+          resetCode: waResetModal.reset_code,
+          portalUrl: getConfirmPortalUrl(waResetModal),
+        })
+      : '';
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-[#123B67]">Manajemen 4 Role Pengguna & Hak Akses</h2>
+          <h2 className="text-lg font-bold text-[#123B67]">
+            Manajemen User, Password & Permintaan Reset WhatsApp
+          </h2>
           <p className="text-xs text-slate-500">
-            Super Admin mengelola akun Admin Operasional, Agent Travel, dan Tamu serta mengekspor laporan user terdaftar.
+            Hanya Super Admin yang dapat melihat daftar akun Admin &amp; Agent, mengubah data user, mengubah atau menghapus password, serta mengirim kode izin reset password ke WhatsApp pengguna.
           </p>
         </div>
         <button
           type="button"
           onClick={handleExportUsersCsv}
           disabled={exporting}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#123B67] hover:bg-[#1687C9] rounded-lg cursor-pointer disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-[#123B67] hover:bg-[#1687C9] rounded-xl cursor-pointer disabled:opacity-60"
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
           <span>{exporting ? 'Menyiapkan CSV...' : 'Unduh Laporan User (CSV)'}</span>
@@ -223,7 +558,7 @@ export function AdminUsersTab({
       {feedback && (
         <p
           role="status"
-          className={`p-3 rounded-lg border text-xs font-medium ${
+          className={`p-3.5 rounded-xl border text-xs font-medium ${
             feedback.type === 'error'
               ? 'bg-rose-50 border-rose-200 text-rose-700'
               : 'bg-emerald-50 border-emerald-200 text-emerald-800'
@@ -233,150 +568,548 @@ export function AdminUsersTab({
         </p>
       )}
 
-      {/* Ringkasan Laporan User Terdaftar (4 Roles) */}
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-        <div className="p-4 bg-white border border-slate-200 rounded-xl">
+      {/* Ringkasan Laporan User Terdaftar (4 Roles + Admin & Agent + Permintaan Reset) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+        <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
           <p className="text-[11px] text-slate-500">Total User</p>
-          <p className="text-2xl font-extrabold font-mono text-[#123B67] mt-1 tabular-nums">{summary.total}</p>
+          <p className="text-xl sm:text-2xl font-extrabold font-mono text-[#123B67] mt-1 tabular-nums">{summary.total}</p>
         </div>
-        <div className="p-4 bg-white border border-slate-200 rounded-xl">
+        <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
           <p className="text-[11px] text-slate-500">Akun Aktif</p>
-          <p className="text-2xl font-extrabold font-mono text-emerald-600 mt-1 tabular-nums">{summary.active}</p>
+          <p className="text-xl sm:text-2xl font-extrabold font-mono text-emerald-600 mt-1 tabular-nums">{summary.active}</p>
         </div>
-        <div className="p-4 bg-white border border-slate-200 rounded-xl">
+        <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
           <p className="text-[11px] text-slate-500">Super Admin</p>
-          <p className="text-2xl font-extrabold font-mono text-[#123B67] mt-1 tabular-nums">{summary.superAdmins}</p>
+          <p className="text-xl sm:text-2xl font-extrabold font-mono text-[#123B67] mt-1 tabular-nums">{summary.superAdmins}</p>
         </div>
-        <div className="p-4 bg-white border border-slate-200 rounded-xl">
+        <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
           <p className="text-[11px] text-slate-500">Admin</p>
-          <p className="text-2xl font-extrabold font-mono text-[#1687C9] mt-1 tabular-nums">{staffAdminCount}</p>
+          <p className="text-xl sm:text-2xl font-extrabold font-mono text-[#1687C9] mt-1 tabular-nums">{staffAdminCount}</p>
         </div>
-        <div className="p-4 bg-white border border-slate-200 rounded-xl">
+        <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
           <p className="text-[11px] text-slate-500">Agent Travel</p>
-          <p className="text-2xl font-extrabold font-mono text-[#123B67] mt-1 tabular-nums">{agentUsersCount}</p>
+          <p className="text-xl sm:text-2xl font-extrabold font-mono text-teal-700 mt-1 tabular-nums">{agentUsersCount}</p>
         </div>
-        <div className="p-4 bg-white border border-slate-200 rounded-xl">
+        <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
           <p className="text-[11px] text-slate-500">Tamu / Guest</p>
-          <p className="text-2xl font-extrabold font-mono text-[#1687C9] mt-1 tabular-nums">{guestUsersCount}</p>
+          <p className="text-xl sm:text-2xl font-extrabold font-mono text-[#1687C9] mt-1 tabular-nums">{guestUsersCount}</p>
+        </div>
+        <div className="col-span-2 sm:col-span-1 p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl">
+          <p className="text-[11px] font-semibold text-amber-800">Reset WA Pending</p>
+          <p className="text-xl sm:text-2xl font-extrabold font-mono text-amber-700 mt-1 tabular-nums">
+            {pendingResetsCount}
+          </p>
         </div>
       </div>
 
-      {/* Form Tambah User & Ubah Password */}
+      {/* Antrian Permintaan Lupa Password via WhatsApp */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-[#F8FAFC]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+              <MessageCircle className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-[#123B67]">
+                Permintaan Lupa Password &amp; Kirim Kode via WhatsApp ({passwordResets.length})
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Terbitkan kode izin reset lalu kirim langsung ke nomor WhatsApp pemohon, atau tetapkan password baru untuk akun terkait.
+              </p>
+            </div>
+          </div>
+          {pendingResetsCount > 0 && (
+            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200 font-mono text-[11px] font-bold">
+              {pendingResetsCount} Menunggu Persetujuan
+            </span>
+          )}
+        </div>
+
+        {passwordResets.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-500">
+            Belum ada permintaan lupa password yang masuk dari portal login. Anda juga dapat menerbitkan kode reset WhatsApp langsung dari daftar user di bawah.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {passwordResets.map((req) => {
+              const statusMeta = RESET_STATUS_META[req.status];
+              const matchedUser =
+                users.find((u) => u.id === req.user_id) ||
+                users.find((u) => u.email.toLowerCase() === req.email.toLowerCase());
+              const waMessage = req.reset_code
+                ? buildPasswordResetWhatsAppMessage({
+                    requesterName: req.requester_name,
+                    email: req.email,
+                    resetCode: req.reset_code,
+                    portalUrl: getConfirmPortalUrl(req),
+                  })
+                : '';
+
+              return (
+                <div key={req.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-[#123B67]">{req.request_code}</span>
+                      <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${statusMeta.badgeClass}`}>
+                        {statusMeta.label}
+                      </span>
+                      {matchedUser ? (
+                        <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${ROLE_BADGE_CLASS[matchedUser.role_slug]}`}>
+                          Akun: {matchedUser.name} ({ROLE_BADGE_LABEL[matchedUser.role_slug]})
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-semibold">
+                          Email belum terdaftar di sistem
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-700">
+                      <span>
+                        Pemohon: <strong className="text-[#123B67]">{req.requester_name}</strong>
+                      </span>
+                      <span className="break-all">
+                        Email: <strong className="text-[#123B67]">{req.email}</strong>
+                      </span>
+                      <span>
+                        WhatsApp: <strong className="font-mono text-emerald-700">{req.whatsapp}</strong>
+                      </span>
+                    </div>
+
+                    {req.note && (
+                      <p className="text-[11px] text-slate-500 italic">Catatan: {req.note}</p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                      <span>Masuk: {new Date(req.created_at).toLocaleString('id-ID')}</span>
+                      {req.reset_code && req.status === 'approved' && (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 font-mono font-bold text-[#123B67]">
+                          Kode: {req.reset_code}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {req.status === 'pending' && (
+                      <>
+                        {matchedUser && (
+                          <button
+                            type="button"
+                            disabled={busyResetId === req.id}
+                            onClick={() => handleApproveResetRequest(req)}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1687C9] hover:bg-[#123B67] text-white font-semibold cursor-pointer disabled:opacity-60"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Terbitkan Kode &amp; Kirim WA</span>
+                          </button>
+                        )}
+                        {matchedUser && (
+                          <button
+                            type="button"
+                            onClick={() => openPasswordModal(matchedUser, req.id)}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#123B67] font-semibold cursor-pointer"
+                          >
+                            <LockKeyhole className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Ubah Password Langsung</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyResetId === req.id}
+                          onClick={() => handleRejectResetRequest(req)}
+                          className="min-h-[38px] inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Tolak</span>
+                        </button>
+                      </>
+                    )}
+
+                    {req.status === 'approved' && req.reset_code && (
+                      <>
+                        {req.whatsapp ? (
+                          <a
+                            href={buildWhatsAppLink(req.whatsapp, waMessage)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-colors"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Kirim ke WhatsApp</span>
+                          </a>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWaResetModal(req);
+                            setWaTargetInput(req.whatsapp || '');
+                            setCopiedCode(false);
+                          }}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 text-[#123B67] hover:bg-sky-100 font-semibold cursor-pointer"
+                        >
+                          <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Detail Kode</span>
+                        </button>
+                        {matchedUser && (
+                          <button
+                            type="button"
+                            onClick={() => openPasswordModal(matchedUser, req.id)}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#123B67] font-semibold cursor-pointer"
+                          >
+                            <LockKeyhole className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Ubah Langsung</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    {(req.status === 'completed' || req.status === 'rejected') && (
+                      <button
+                        type="button"
+                        disabled={busyResetId === req.id}
+                        onClick={() => handleDeleteResetRequest(req)}
+                        className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Hapus Riwayat</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Form Tambah User & Ubah Password Super Admin */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <form onSubmit={handleCreateUser} className="p-5 bg-white border border-slate-200 rounded-xl space-y-3 text-xs">
+        <form onSubmit={handleCreateUser} className="p-5 bg-white border border-slate-200 rounded-2xl space-y-3 text-xs">
           <h3 className="font-bold text-[#123B67] inline-flex items-center gap-1.5">
             <UserPlus className="w-4 h-4 text-[#1687C9]" aria-hidden="true" />
-            <span>Tambah Akun Staf / Admin Baru</span>
+            <span>Tambah Akun Staf / Admin / Agent Baru</span>
           </h3>
-          <input type="text" required placeholder="Nama Lengkap" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
-          <input type="email" required placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
-          <input type="password" required minLength={8} placeholder="Password (min. 8 karakter)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input
+              type="text"
+              required
+              placeholder="Nama Lengkap"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="w-full px-3 py-2.5 border border-slate-300 rounded-lg"
+            />
+            <input
+              type="email"
+              required
+              placeholder="Email"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              className="w-full px-3 py-2.5 border border-slate-300 rounded-lg"
+            />
+            <input
+              type="tel"
+              placeholder="No. WhatsApp (opsional, contoh +628...)"
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              className="w-full px-3 py-2.5 border border-slate-300 rounded-lg font-mono"
+            />
+            <input
+              type="password"
+              required
+              minLength={8}
+              placeholder="Password (min. 8 karakter)"
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              className="w-full px-3 py-2.5 border border-slate-300 rounded-lg"
+            />
+          </div>
           <select
             aria-label="Role User Baru"
             value={form.role_id}
             onChange={(e) => setForm({ ...form, role_id: Number(e.target.value) })}
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            className="w-full px-3 py-2.5 border border-slate-300 rounded-lg bg-white"
           >
             {roles.map((r) => (
-              <option key={r.id} value={r.id}>{r.name}</option>
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
             ))}
           </select>
-          <button type="submit" className="px-4 py-2 font-semibold text-white bg-[#123B67] hover:bg-[#1687C9] rounded-lg cursor-pointer transition-colors">
+          <button
+            type="submit"
+            className="min-h-[40px] px-4 py-2 font-semibold text-white bg-[#123B67] hover:bg-[#1687C9] rounded-xl cursor-pointer transition-colors"
+          >
             Tambah User
           </button>
         </form>
 
-        <form onSubmit={handleChangePassword} className="p-5 bg-white border border-slate-200 rounded-xl space-y-3 text-xs">
-          <h3 className="font-bold text-[#123B67]">Ubah Password Akun Saya</h3>
-          <input type="password" required placeholder="Password Saat Ini" value={pwForm.current_password} onChange={(e) => setPwForm({ ...pwForm, current_password: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
-          <input type="password" required minLength={8} placeholder="Password Baru (min. 8 karakter)" value={pwForm.new_password} onChange={(e) => setPwForm({ ...pwForm, new_password: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
-          <button type="submit" className="px-4 py-2 font-semibold text-white bg-[#1687C9] hover:bg-[#123B67] rounded-lg cursor-pointer transition-colors">
-            Perbarui Password
+        <form onSubmit={handleChangePassword} className="p-5 bg-white border border-slate-200 rounded-2xl space-y-3 text-xs">
+          <h3 className="font-bold text-[#123B67] inline-flex items-center gap-1.5">
+            <LockKeyhole className="w-4 h-4 text-[#1687C9]" aria-hidden="true" />
+            <span>Ubah Password Akun Saya (Super Admin)</span>
+          </h3>
+          <input
+            type="password"
+            required
+            placeholder="Password Saat Ini"
+            value={pwForm.current_password}
+            onChange={(e) => setPwForm({ ...pwForm, current_password: e.target.value })}
+            className="w-full px-3 py-2.5 border border-slate-300 rounded-lg"
+          />
+          <input
+            type="password"
+            required
+            minLength={8}
+            placeholder="Password Baru (min. 8 karakter)"
+            value={pwForm.new_password}
+            onChange={(e) => setPwForm({ ...pwForm, new_password: e.target.value })}
+            className="w-full px-3 py-2.5 border border-slate-300 rounded-lg"
+          />
+          <button
+            type="submit"
+            className="min-h-[40px] px-4 py-2 font-semibold text-white bg-[#1687C9] hover:bg-[#123B67] rounded-xl cursor-pointer transition-colors"
+          >
+            Perbarui Password Saya
           </button>
         </form>
       </div>
 
-      {/* Tabel Laporan User Terdaftar */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#1687C9]" aria-hidden="true" />
-            <h3 className="text-sm font-bold text-[#123B67]">
-              Daftar & Laporan User Terdaftar ({filteredUsers.length})
-            </h3>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama / email..."
-                aria-label="Cari user terdaftar"
-                className="pl-8 pr-3 py-1.5 border border-slate-300 rounded-lg w-48"
-              />
+      {/* Daftar & Kontrol User / Password (Responsif Mobile Cards + Desktop Table) */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="p-4 border-b border-slate-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#1687C9]" aria-hidden="true" />
+              <h3 className="text-sm font-bold text-[#123B67]">
+                Data User &amp; Password ({filteredUsers.length})
+              </h3>
             </div>
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value as 'all' | RoleSlug)}
-              aria-label="Filter role user"
-              className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-            >
-              <option value="all">Semua Role</option>
-              <option value="super_admin">Super Admin</option>
-              <option value="admin">Admin Operasional</option>
-              <option value="agent">Agent Travel</option>
-              <option value="guest">Tamu / Guest</option>
-            </select>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-              aria-label="Filter status user"
-              className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-            >
-              <option value="all">Semua Status</option>
-              <option value="active">Aktif</option>
-              <option value="inactive">Nonaktif</option>
-            </select>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
+              <div className="relative flex-1 sm:flex-initial">
+                <Search
+                  className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nama, email, atau WA..."
+                  aria-label="Cari user terdaftar"
+                  className="w-full sm:w-52 pl-8 pr-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                aria-label="Filter status user"
+                className="px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="all">Semua Status</option>
+                <option value="active">Aktif</option>
+                <option value="inactive">Nonaktif</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Filter Cepat Role (termasuk Admin & Agent) */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {(
+              [
+                { value: 'all', label: `Semua (${users.length})` },
+                { value: 'admin_agent', label: `Admin & Agent (${adminAndAgentCount})` },
+                { value: 'admin', label: `Admin (${staffAdminCount})` },
+                { value: 'agent', label: `Agent (${agentUsersCount})` },
+                { value: 'guest', label: `Tamu (${guestUsersCount})` },
+                { value: 'super_admin', label: `Super Admin (${summary.superAdmins})` },
+              ] as { value: RoleFilterValue; label: string }[]
+            ).map((chip) => (
+              <button
+                key={chip.value}
+                type="button"
+                onClick={() => setRoleFilter(chip.value)}
+                className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer transition-colors ${
+                  roleFilter === chip.value
+                    ? 'bg-[#123B67] text-white border-[#123B67]'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* MOBILE CARD LIST (< md) */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {filteredUsers.length === 0 ? (
+            <div className="py-8 px-4 text-center text-xs text-slate-500">
+              Tidak ada user terdaftar yang sesuai filter pencarian.
+            </div>
+          ) : (
+            filteredUsers.map((u) => {
+              const delCheck = canDeleteUser(users, u.id, currentUserId);
+              const delPwCheck = canDeleteUserPassword(users, u.id, currentUserId);
+              const isSelf = u.id === currentUserId;
+              const activeReset = activeResetByEmail.get(u.email.toLowerCase());
+              const hasPassword = u.has_password !== false;
+
+              return (
+                <div key={u.id} className="p-4 space-y-3 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#123B67] text-sm break-words">
+                        {u.name}
+                        {isSelf && <span className="ml-1.5 text-[11px] font-semibold text-[#1687C9]">(Anda)</span>}
+                      </p>
+                      <p className="text-slate-600 break-all">{u.email}</p>
+                      <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                        WA: {u.phone || 'Belum diisi'}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${ROLE_BADGE_CLASS[u.role_slug]}`}
+                    >
+                      {ROLE_BADGE_LABEL[u.role_slug] || u.role_slug}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isSelf || busyUserId === u.id}
+                      onClick={() => handleToggleUserStatus(u)}
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold cursor-pointer disabled:cursor-default ${
+                        u.is_active
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-slate-100 text-slate-500 border-slate-200'
+                      }`}
+                    >
+                      {u.is_active ? 'Akun Aktif' : 'Nonaktif'}
+                    </button>
+
+                    {hasPassword ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-semibold">
+                        <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>Password Terpasang</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold">
+                        <ShieldOff className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>Password Dihapus</span>
+                      </span>
+                    )}
+
+                    {activeReset?.reset_code && (
+                      <span className="px-2 py-1 rounded-md bg-sky-50 border border-sky-200 font-mono text-[11px] font-bold text-[#123B67]">
+                        Kode WA: {activeReset.reset_code}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openEditUserModal(u)}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#123B67] font-semibold cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Edit User</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openPasswordModal(u)}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#123B67] font-semibold cursor-pointer"
+                    >
+                      <LockKeyhole className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Ubah Password</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyUserId === u.id}
+                      onClick={() => handleIssueUserResetCode(u)}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Kode Reset WA</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!delPwCheck.allowed || !hasPassword || busyUserId === u.id}
+                      onClick={() => setDeletePwTarget(u)}
+                      title={!delPwCheck.allowed ? delPwCheck.reason : 'Hapus password akun ini'}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Hapus Password</span>
+                    </button>
+                    {delCheck.allowed && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteUserTarget(u)}
+                        className="col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Hapus Akun User</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* DESKTOP TABLE (>= md) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
-                <th className="py-3 px-4 font-semibold">Nama</th>
-                <th className="py-3 px-4 font-semibold">Email</th>
+                <th className="py-3 px-4 font-semibold">User &amp; Kontak WA</th>
                 <th className="py-3 px-4 font-semibold">Role</th>
-                <th className="py-3 px-4 font-semibold">Status</th>
-                <th className="py-3 px-4 font-semibold">Tanggal Terdaftar</th>
+                <th className="py-3 px-4 font-semibold">Status Akun</th>
+                <th className="py-3 px-4 font-semibold">Status Password</th>
                 <th className="py-3 px-4 font-semibold">Login Terakhir</th>
-                <th className="py-3 px-4 font-semibold text-right">Aksi</th>
+                <th className="py-3 px-4 font-semibold text-right">Kontrol Super Admin</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
+                  <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
                     Tidak ada user terdaftar yang sesuai filter pencarian.
                   </td>
                 </tr>
               ) : (
                 filteredUsers.map((u) => {
                   const delCheck = canDeleteUser(users, u.id, currentUserId);
+                  const delPwCheck = canDeleteUserPassword(users, u.id, currentUserId);
                   const isSelf = u.id === currentUserId;
+                  const activeReset = activeResetByEmail.get(u.email.toLowerCase());
+                  const hasPassword = u.has_password !== false;
+
                   return (
-                    <tr key={u.id} className="hover:bg-slate-50/60">
-                      <td className="py-3 px-4 font-semibold text-[#123B67]">
-                        <span>{u.name}</span>
-                        {isSelf && (
-                          <span className="ml-2 text-[10px] font-semibold text-[#1687C9]">(Akun Anda)</span>
-                        )}
+                    <tr key={u.id} className="hover:bg-slate-50/60 align-top">
+                      <td className="py-3 px-4">
+                        <p className="font-semibold text-[#123B67]">
+                          <span>{u.name}</span>
+                          {isSelf && (
+                            <span className="ml-2 text-[10px] font-semibold text-[#1687C9]">(Akun Anda)</span>
+                          )}
+                        </p>
+                        <p className="text-slate-600">{u.email}</p>
+                        <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                          WA: {u.phone || 'Belum diisi'}
+                        </p>
                       </td>
-                      <td className="py-3 px-4 text-slate-700">{u.email}</td>
-                      <td className="py-3 px-4 font-mono text-[11px] uppercase text-slate-600">
-                        {ROLE_BADGE_LABEL[u.role_slug] || u.role_slug}
+                      <td className="py-3 px-4">
+                        <span
+                          className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${ROLE_BADGE_CLASS[u.role_slug]}`}
+                        >
+                          {ROLE_BADGE_LABEL[u.role_slug] || u.role_slug}
+                        </span>
                       </td>
                       <td className="py-3 px-4">
                         <button
@@ -384,53 +1117,96 @@ export function AdminUsersTab({
                           disabled={isSelf || busyUserId === u.id}
                           onClick={() => handleToggleUserStatus(u)}
                           title={isSelf ? 'Akun yang sedang login tidak bisa dinonaktifkan' : 'Klik untuk ubah status'}
-                          className={`font-semibold cursor-pointer disabled:cursor-default ${
-                            u.is_active ? 'text-emerald-700' : 'text-slate-400'
+                          className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold cursor-pointer disabled:cursor-default ${
+                            u.is_active
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-slate-100 text-slate-400 border-slate-200'
                           }`}
                         >
                           {u.is_active ? 'Aktif' : 'Nonaktif'}
                         </button>
                       </td>
-                      <td className="py-3 px-4 font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
-                        {new Date(u.created_at).toLocaleDateString('id-ID')}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
-                        {u.last_login_at ? new Date(u.last_login_at).toLocaleString('id-ID') : 'Belum pernah login'}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {!delCheck.allowed ? (
-                          <span className="text-[11px] text-slate-400">
-                            {isSelf ? 'Sedang Aktif' : 'Terlindungi'}
-                          </span>
-                        ) : confirmDeleteId === u.id ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={busyUserId === u.id}
-                              onClick={() => handleDeleteUser(u)}
-                              className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer"
-                            >
-                              {busyUserId === u.id ? 'Menghapus...' : 'Yakin Hapus'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1 rounded bg-slate-100 text-slate-600 font-semibold cursor-pointer"
-                            >
-                              Batal
-                            </button>
+                      <td className="py-3 px-4 space-y-1">
+                        {hasPassword ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-semibold whitespace-nowrap">
+                            <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>Terpasang</span>
                           </span>
                         ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold whitespace-nowrap">
+                            <ShieldOff className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>Password Dihapus</span>
+                          </span>
+                        )}
+                        {u.password_updated_at && (
+                          <p className="font-mono text-[10px] text-slate-400 whitespace-nowrap">
+                            Diubah: {new Date(u.password_updated_at).toLocaleDateString('id-ID')}
+                          </p>
+                        )}
+                        {activeReset?.reset_code && (
+                          <p className="inline-block px-2 py-0.5 rounded bg-sky-50 border border-sky-200 font-mono text-[10px] font-bold text-[#123B67]">
+                            Kode WA: {activeReset.reset_code}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                        <span className="block">
+                          {u.last_login_at ? new Date(u.last_login_at).toLocaleString('id-ID') : 'Belum pernah login'}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          Daftar: {new Date(u.created_at).toLocaleDateString('id-ID')}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteId(u.id)}
-                            aria-label={`Hapus user ${u.name}`}
-                            className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-800 font-semibold cursor-pointer"
+                            onClick={() => openEditUserModal(u)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#123B67] font-semibold cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Hapus</span>
+                            <Edit3 className="w-3 h-3" aria-hidden="true" />
+                            <span>Edit</span>
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            onClick={() => openPasswordModal(u)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[#123B67] font-semibold cursor-pointer"
+                          >
+                            <LockKeyhole className="w-3 h-3" aria-hidden="true" />
+                            <span>Ubah PW</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyUserId === u.id}
+                            onClick={() => handleIssueUserResetCode(u)}
+                            title="Terbitkan kode izin reset password untuk dikirim ke WhatsApp"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold cursor-pointer disabled:opacity-60"
+                          >
+                            <MessageCircle className="w-3 h-3" aria-hidden="true" />
+                            <span>Kode WA</span>
+                          </button>
+                          {delPwCheck.allowed && hasPassword && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletePwTarget(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold cursor-pointer"
+                            >
+                              <ShieldOff className="w-3 h-3" aria-hidden="true" />
+                              <span>Hapus PW</span>
+                            </button>
+                          )}
+                          {delCheck.allowed && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteUserTarget(u)}
+                              aria-label={`Hapus user ${u.name}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" aria-hidden="true" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -442,11 +1218,11 @@ export function AdminUsersTab({
       </div>
 
       {adminRole && (
-        <div className="p-5 bg-white border border-slate-200 rounded-xl space-y-3 text-xs">
+        <div className="p-5 bg-white border border-slate-200 rounded-2xl space-y-3 text-xs">
           <h3 className="font-bold text-[#123B67]">Matriks Izin Role: {adminRole.name}</h3>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
             {ALL_PERM_LIST.map((p) => (
-              <label key={p.key} className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 cursor-pointer">
+              <label key={p.key} className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={adminRole.permissions.includes(p.key)}
@@ -458,6 +1234,306 @@ export function AdminUsersTab({
           </div>
         </div>
       )}
+
+      {/* MODAL EDIT DATA USER */}
+      <ResponsiveModal
+        open={Boolean(editingUser)}
+        onClose={() => setEditingUser(null)}
+        title={`Edit Akun: ${editingUser?.name || ''}`}
+        subtitle={editingUser ? ROLE_BADGE_LABEL[editingUser.role_slug] : undefined}
+        maxWidthClass="max-w-lg"
+      >
+        {editingUser && (
+          <form onSubmit={handleSaveUserEdit} className="space-y-3.5 text-xs">
+            <div>
+              <label className="block font-semibold text-[#123B67] mb-1">Nama Lengkap</label>
+              <input
+                type="text"
+                required
+                value={editUserForm.name}
+                onChange={(e) => setEditUserForm({ ...editUserForm, name: e.target.value })}
+                className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-xl"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#123B67] mb-1">Email Login</label>
+              <input
+                type="email"
+                required
+                value={editUserForm.email}
+                onChange={(e) => setEditUserForm({ ...editUserForm, email: e.target.value })}
+                className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-xl"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#123B67] mb-1">Nomor HP / WhatsApp</label>
+              <input
+                type="tel"
+                placeholder="+6281234567890"
+                value={editUserForm.phone}
+                onChange={(e) => setEditUserForm({ ...editUserForm, phone: e.target.value })}
+                className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-xl font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#123B67] mb-1">Role Pengguna</label>
+              <select
+                value={editUserForm.role_id}
+                onChange={(e) => setEditUserForm({ ...editUserForm, role_id: Number(e.target.value) })}
+                disabled={editingUser.id === currentUserId}
+                className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-xl bg-white disabled:bg-slate-100"
+              >
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="flex items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={editingUser.id === currentUserId}
+                checked={editUserForm.is_active}
+                onChange={(e) => setEditUserForm({ ...editUserForm, is_active: e.target.checked })}
+              />
+              <span className="font-semibold text-[#123B67]">Akun Aktif (dapat login)</span>
+            </label>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingUser(null)}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={busyUserId === editingUser.id}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#123B67] hover:bg-[#1687C9] text-white font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {busyUserId === editingUser.id ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </form>
+        )}
+      </ResponsiveModal>
+
+      {/* MODAL UBAH PASSWORD USER OLEH SUPER ADMIN */}
+      <ResponsiveModal
+        open={Boolean(pwModalUser)}
+        onClose={() => {
+          setPwModalUser(null);
+          setPwSavedDone(null);
+        }}
+        title={`Ubah Password: ${pwModalUser?.user.name || ''}`}
+        subtitle={pwModalUser?.user.email}
+        maxWidthClass="max-w-md"
+        headerVariant="navy"
+      >
+        {pwModalUser &&
+          (pwSavedDone ? (
+            <div className="space-y-4 text-xs">
+              <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <p className="font-bold">Password Baru Berhasil Ditetapkan</p>
+                  <p>
+                    Akun <strong>{pwSavedDone.user.email}</strong> sekarang menggunakan password baru tersebut dan sesi lama telah dicabut.
+                  </p>
+                </div>
+              </div>
+
+              {pwSavedDone.user.phone && (
+                <a
+                  href={buildWhatsAppLink(
+                    pwSavedDone.user.phone,
+                    `Halo ${pwSavedDone.user.name}, Super Admin Travelerspapua telah memperbarui password akun (${pwSavedDone.user.email}). Password baru sementara Anda: ${pwSavedDone.passwordPlain}. Segera login lalu ubah password jika diperlukan.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Kirim Info Password ke WhatsApp ({pwSavedDone.user.phone})</span>
+                </a>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPwModalUser(null);
+                  setPwSavedDone(null);
+                }}
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#123B67] text-white font-semibold cursor-pointer"
+              >
+                Selesai
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleSaveUserPassword} className="space-y-4 text-xs">
+              <p className="text-slate-600 leading-relaxed">
+                Super Admin dapat mengganti password akun Admin, Agent, atau Tamu secara langsung. Sesi login lama pengguna akan otomatis keluar.
+              </p>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-semibold text-[#123B67]">Password Baru (min. 8 karakter)</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPwModalInput(generateReadablePassword());
+                      setShowModalPw(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1687C9] hover:text-[#123B67] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                    <span>Buat Otomatis</span>
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showModalPw ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={pwModalInput}
+                    onChange={(e) => setPwModalInput(e.target.value)}
+                    placeholder="Minimal 8 karakter"
+                    className="w-full min-h-[44px] pl-3.5 pr-11 py-2.5 border border-slate-300 rounded-xl font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowModalPw((v) => !v)}
+                    aria-label={showModalPw ? 'Sembunyikan password' : 'Lihat password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-[#123B67] cursor-pointer"
+                  >
+                    {showModalPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPwModalUser(null)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyUserId === pwModalUser.user.id}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#1687C9] hover:bg-[#123B67] text-white font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {busyUserId === pwModalUser.user.id ? 'Menyimpan...' : 'Simpan Password Baru'}
+                </button>
+              </div>
+            </form>
+          ))}
+      </ResponsiveModal>
+
+      {/* MODAL DETAIL & KIRIM KODE RESET WHATSAPP */}
+      <ResponsiveModal
+        open={Boolean(waResetModal)}
+        onClose={() => setWaResetModal(null)}
+        title="Kirim Kode Izin Reset Password via WhatsApp"
+        subtitle={waResetModal?.request_code}
+        maxWidthClass="max-w-lg"
+        headerVariant="navy"
+      >
+        {waResetModal && (
+          <div className="space-y-4 text-xs">
+            <div className="p-4 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500">Kode Izin Reset Password (24 Jam)</p>
+                <p className="text-xl font-extrabold font-mono text-[#123B67] tracking-wider mt-0.5">
+                  {waResetModal.reset_code}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (waResetModal.reset_code) {
+                    await navigator.clipboard.writeText(waResetModal.reset_code);
+                    setCopiedCode(true);
+                    setTimeout(() => setCopiedCode(false), 2000);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-sky-200 text-[#123B67] font-semibold cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{copiedCode ? 'Kode Disalin!' : 'Salin Kode'}</span>
+              </button>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-[#123B67] mb-1">
+                Nomor WhatsApp Penerima ({waResetModal.requester_name})
+              </label>
+              <input
+                type="tel"
+                value={waTargetInput}
+                onChange={(e) => setWaTargetInput(e.target.value)}
+                placeholder="+6281234567890"
+                className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-xl font-mono"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <p className="font-semibold text-[#123B67]">Pratinjau Pesan WhatsApp:</p>
+              <pre className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-sans whitespace-pre-wrap text-slate-700 leading-relaxed">
+                {waModalPreviewMsg}
+              </pre>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              {waTargetInput.replace(/[^\d]/g, '').length >= 8 ? (
+                <a
+                  href={buildWhatsAppLink(waTargetInput, waModalPreviewMsg)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Kirim ke WhatsApp Sekarang</span>
+                </a>
+              ) : (
+                <p className="flex-1 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
+                  Isi nomor WhatsApp penerima di atas untuk membuka tombol Kirim WhatsApp.
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setWaResetModal(null)}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </ResponsiveModal>
+
+      {/* MODAL KONFIRMASI HAPUS PASSWORD */}
+      <ConfirmDeleteModal
+        open={Boolean(deletePwTarget)}
+        onClose={() => setDeletePwTarget(null)}
+        onConfirm={handleConfirmDeletePassword}
+        busy={busyUserId === deletePwTarget?.id}
+        title="Hapus Password Akun Pengguna?"
+        itemLabel={deletePwTarget ? `${deletePwTarget.name} (${deletePwTarget.email})` : undefined}
+        description="Password akun ini akan dihapus dan seluruh sesi login aktifnya dicabut. Pengguna tidak dapat login sampai Super Admin menetapkan password baru atau mengirim kode reset via WhatsApp."
+      />
+
+      {/* MODAL KONFIRMASI HAPUS USER */}
+      <ConfirmDeleteModal
+        open={Boolean(deleteUserTarget)}
+        onClose={() => setDeleteUserTarget(null)}
+        onConfirm={handleConfirmDeleteUser}
+        busy={busyUserId === deleteUserTarget?.id}
+        title="Hapus Akun User Permanen?"
+        itemLabel={deleteUserTarget ? `${deleteUserTarget.name} (${deleteUserTarget.email})` : undefined}
+        description="Akun pengguna beserta akses loginnya akan dihapus permanen dari sistem."
+      />
     </div>
   );
 }

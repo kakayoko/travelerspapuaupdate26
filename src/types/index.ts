@@ -78,7 +78,33 @@ export interface User {
   role_slug: RoleSlug;
   permissions: PermissionKey[];
   is_active: boolean;
+  has_password?: boolean;
+  password_updated_at?: string;
   last_login_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PasswordResetRequestStatus = 'pending' | 'approved' | 'completed' | 'rejected';
+
+export interface PasswordResetRequest {
+  id: number;
+  request_code: string;
+  user_id?: number | null;
+  user_name_matched?: string;
+  user_role_slug?: RoleSlug | 'unknown';
+  requester_name: string;
+  email: string;
+  whatsapp: string;
+  account_type_hint?: 'admin' | 'agent' | 'guest' | 'super_admin';
+  note: string;
+  status: PasswordResetRequestStatus;
+  reset_code?: string;
+  approved_by?: string;
+  approved_at?: string;
+  expires_at?: string;
+  completed_at?: string;
+  rejection_reason?: string;
   created_at: string;
   updated_at: string;
 }
@@ -614,6 +640,8 @@ export interface ContactMessage {
   message: string;
   is_read: boolean;
   admin_reply_note: string;
+  replied_by?: string;
+  replied_at?: string;
   created_at: string;
   updated_at: string;
 }

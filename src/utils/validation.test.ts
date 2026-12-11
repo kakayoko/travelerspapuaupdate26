@@ -3,9 +3,15 @@ import assert from 'node:assert/strict';
 import {
   validateBookingInput,
   validateContactInput,
+  validateContactMessageEdit,
   validateEbookOrderInput,
   validateTestimonialInput,
   validateNewUserInput,
+  validateUserEditInput,
+  validatePasswordResetRequestInput,
+  validatePasswordResetConfirmInput,
+  canDeleteUserPassword,
+  buildPasswordResetWhatsAppMessage,
   summarizeRegisteredUsers,
   canDeleteUser,
   generateBookingCode,
@@ -107,6 +113,23 @@ test('validates contact input', () => {
     message: 'Halo tim Travelerspapua, mohon info ketersediaan homestay bulan depan.',
   });
   assert.equal(valid.valid, true);
+
+  const editInvalid = validateContactMessageEdit({ name: 'A', email: 'bad', whatsapp: '12', subject: 'Hi', message: 'Ok' });
+  assert.equal(editInvalid.valid, false);
+  assert.ok(editInvalid.errors.name);
+  assert.ok(editInvalid.errors.email);
+  assert.ok(editInvalid.errors.whatsapp);
+  assert.ok(editInvalid.errors.subject);
+  assert.ok(editInvalid.errors.message);
+
+  const editValid = validateContactMessageEdit({
+    name: 'Rizky Pratama',
+    email: 'rizky@example.com',
+    whatsapp: '+6281398765432',
+    subject: 'Jadwal kapal Desember',
+    message: 'Mohon info kapal cepat.',
+  });
+  assert.equal(editValid.valid, true);
 });
 
 test('validates e-book order input and computes IDR/USD totals + WhatsApp link', () => {
@@ -286,4 +309,68 @@ test('validates new user input, enforces delete guards, and summarizes registere
   assert.equal(canDeleteUser(users, 1, 2).allowed, false);
   // Can delete normal admin
   assert.equal(canDeleteUser(users, 2, 1).allowed, true);
+});
+
+test('validates user edit, password deletion guard, and WhatsApp password reset flow', () => {
+  const editInvalid = validateUserEditInput({ name: 'A', email: 'bad', phone: '12', role_id: 0 });
+  assert.equal(editInvalid.valid, false);
+  assert.ok(editInvalid.errors.name);
+  assert.ok(editInvalid.errors.email);
+  assert.ok(editInvalid.errors.phone);
+  assert.ok(editInvalid.errors.role_id);
+
+  const editValid = validateUserEditInput({
+    name: 'Koordinator Waisai',
+    email: 'admin@travelerspapua.com',
+    phone: '+628214959955',
+    role_id: 2,
+  });
+  assert.equal(editValid.valid, true);
+
+  const users = [
+    { id: 1, role_slug: 'super_admin' as const, is_active: true },
+    { id: 2, role_slug: 'admin' as const, is_active: true },
+    { id: 4, role_slug: 'agent' as const, is_active: true },
+  ];
+  assert.equal(canDeleteUserPassword(users, 1, 1).allowed, false);
+  assert.equal(canDeleteUserPassword(users, 2, 1).allowed, true);
+  assert.equal(canDeleteUserPassword(users, 4, 1).allowed, true);
+
+  const reqInvalid = validatePasswordResetRequestInput({ requester_name: 'X', email: 'bad', whatsapp: '123' });
+  assert.equal(reqInvalid.valid, false);
+  const reqValid = validatePasswordResetRequestInput({
+    requester_name: 'Rionaldo Korwa',
+    email: 'agent@travelerspapua.com',
+    whatsapp: '+628114820991',
+  });
+  assert.equal(reqValid.valid, true);
+
+  const confInvalid = validatePasswordResetConfirmInput({
+    email: 'agent@travelerspapua.com',
+    reset_code: '12',
+    new_password: 'short',
+    confirm_password: 'other',
+  });
+  assert.equal(confInvalid.valid, false);
+  assert.ok(confInvalid.errors.reset_code);
+  assert.ok(confInvalid.errors.new_password);
+  assert.ok(confInvalid.errors.confirm_password);
+
+  const confValid = validatePasswordResetConfirmInput({
+    email: 'agent@travelerspapua.com',
+    reset_code: 'TP-482910',
+    new_password: 'NewPassword2026!',
+    confirm_password: 'NewPassword2026!',
+  });
+  assert.equal(confValid.valid, true);
+
+  const waMsg = buildPasswordResetWhatsAppMessage({
+    requesterName: 'Rionaldo',
+    email: 'agent@travelerspapua.com',
+    resetCode: 'TP-482910',
+    portalUrl: 'https://travelerspapua.com/lupa-password',
+  });
+  assert.ok(waMsg.includes('TP-482910'));
+  assert.ok(waMsg.includes('agent@travelerspapua.com'));
+  assert.ok(waMsg.includes('/lupa-password'));
 });

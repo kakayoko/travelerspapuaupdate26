@@ -5080,6 +5080,25 @@ function validateContactInput(input) {
   }
   return { valid: Object.keys(errors).length === 0, errors };
 }
+function validateContactMessageEdit(input) {
+  const errors = {};
+  if (!input.name || input.name.trim().length < 2) {
+    errors.name = "Nama pengirim minimal 2 karakter.";
+  }
+  if (!input.email || !EMAIL_REGEX2.test(input.email.trim())) {
+    errors.email = "Alamat email tidak valid.";
+  }
+  if (!input.whatsapp || !PHONE_REGEX2.test(input.whatsapp.trim())) {
+    errors.whatsapp = "Nomor WhatsApp tidak valid.";
+  }
+  if (!input.subject || input.subject.trim().length < 3) {
+    errors.subject = "Subjek pesan minimal 3 karakter.";
+  }
+  if (!input.message || input.message.trim().length < 3) {
+    errors.message = "Isi pesan minimal 3 karakter.";
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
 function validateEbookOrderInput(input) {
   const errors = {};
   if (!input.ebook_id || Number(input.ebook_id) <= 0) {
@@ -8936,11 +8955,98 @@ async function startServer() {
       res.status(404).json({ error: "Pesan tidak ditemukan." });
       return;
     }
-    if (typeof req.body.is_read === "boolean") msg.is_read = req.body.is_read;
-    if (typeof req.body.admin_reply_note === "string") msg.admin_reply_note = req.body.admin_reply_note;
+    if (typeof req.body.is_read === "boolean") {
+      msg.is_read = req.body.is_read;
+    }
+    if (typeof req.body.admin_reply_note === "string") {
+      const nextReply = req.body.admin_reply_note.trim();
+      msg.admin_reply_note = nextReply;
+      if (nextReply) {
+        msg.replied_by = req.authUser?.name || "Super Admin";
+        msg.replied_at = (/* @__PURE__ */ new Date()).toISOString();
+        if (typeof req.body.is_read !== "boolean") {
+          msg.is_read = true;
+        }
+        appendLog(db, {
+          user_id: req.authUser.id,
+          user_name: req.authUser.name,
+          user_role: req.authUser.role_slug,
+          action: "MESSAGE_REPLIED",
+          entity_type: "contact_message",
+          entity_id: String(id),
+          details: `Membalas pesan kontak dari ${msg.name} (${msg.subject}).`,
+          ip_address: req.ip || ""
+        });
+      }
+    }
     msg.updated_at = (/* @__PURE__ */ new Date()).toISOString();
     saveDb(db);
     res.json({ message: msg });
+  });
+  app.put("/api/admin/messages/:id", requireAuth, requireSuperAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const idx = db.contact_messages.findIndex((m) => m.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: "Pesan tidak ditemukan." });
+      return;
+    }
+    const check = validateContactMessageEdit(req.body);
+    if (!check.valid) {
+      res.status(400).json({ error: Object.values(check.errors)[0], errors: check.errors });
+      return;
+    }
+    const existing = db.contact_messages[idx];
+    const nextReply = typeof req.body.admin_reply_note === "string" ? req.body.admin_reply_note.trim() : existing.admin_reply_note;
+    const replyChanged = nextReply !== (existing.admin_reply_note || "");
+    const updated = {
+      ...existing,
+      name: String(req.body.name).trim(),
+      email: String(req.body.email).trim(),
+      whatsapp: String(req.body.whatsapp).trim(),
+      subject: String(req.body.subject).trim(),
+      message: String(req.body.message).trim(),
+      is_read: typeof req.body.is_read === "boolean" ? req.body.is_read : existing.is_read,
+      admin_reply_note: nextReply,
+      replied_by: nextReply && replyChanged ? req.authUser?.name || existing.replied_by : existing.replied_by,
+      replied_at: nextReply && replyChanged ? (/* @__PURE__ */ new Date()).toISOString() : existing.replied_at,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    db.contact_messages[idx] = updated;
+    appendLog(db, {
+      user_id: req.authUser.id,
+      user_name: req.authUser.name,
+      user_role: req.authUser.role_slug,
+      action: "MESSAGE_UPDATED",
+      entity_type: "contact_message",
+      entity_id: String(id),
+      details: `Memperbarui pesan kontak dari ${updated.name} (${updated.subject}).`,
+      ip_address: req.ip || ""
+    });
+    saveDb(db);
+    res.json({ message: updated });
+  });
+  app.delete("/api/admin/messages/:id", requireAuth, requireSuperAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const idx = db.contact_messages.findIndex((m) => m.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: "Pesan tidak ditemukan." });
+      return;
+    }
+    const [removed] = db.contact_messages.splice(idx, 1);
+    appendLog(db, {
+      user_id: req.authUser.id,
+      user_name: req.authUser.name,
+      user_role: req.authUser.role_slug,
+      action: "MESSAGE_DELETED",
+      entity_type: "contact_message",
+      entity_id: String(id),
+      details: `Menghapus pesan kontak dari ${removed.name} (${removed.subject}).`,
+      ip_address: req.ip || ""
+    });
+    saveDb(db);
+    res.json({ ok: true });
   });
   app.put("/api/admin/settings", requireAuth, requirePermission("manage_settings"), (req, res) => {
     const db = getDb();

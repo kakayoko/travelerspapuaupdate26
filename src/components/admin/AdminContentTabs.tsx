@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Check, Eye, MessageCircle, Star, X } from 'lucide-react';
+import { Plus, Trash2, Check, Eye, MessageCircle, Star, X, Pencil, Reply, Mail } from 'lucide-react';
 import type {
   Article,
   ArticleCategory,
@@ -1386,6 +1386,7 @@ export function AdminCommunityTabs({
   galleries,
   testimonials,
   messages,
+  isSuperAdmin = false,
   authToken,
   onRefresh,
 }: {
@@ -1394,12 +1395,22 @@ export function AdminCommunityTabs({
   galleries: GalleryItem[];
   testimonials: Testimonial[];
   messages: ContactMessage[];
+  isSuperAdmin?: boolean;
   authToken: string;
   onRefresh: () => Promise<void>;
 }) {
   const [newTeam, setNewTeam] = useState({ name: '', role_title: '', bio: '', photo: '/src/assets/images/team_papua_field_1796791822819.jpg', instagram: '' });
   const [newGallery, setNewGallery] = useState({ title: '', location: 'Raja Ampat', caption: '', image_url: '/src/assets/images/hero_raja_ampat_1796791820892.jpg' });
   const [newTesti, setNewTesti] = useState({ guest_name: '', origin_country: '', service_visited: '', rating: 5, quote: '', consent_verified: true, is_published: true });
+  const [replyingId, setReplyingId] = useState<number | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [replySaving, setReplySaving] = useState(false);
+  const [replyError, setReplyError] = useState('');
+  const [editingMsg, setEditingMsg] = useState<ContactMessage | null>(null);
+  const [editMsgSaving, setEditMsgSaving] = useState(false);
+  const [editMsgError, setEditMsgError] = useState('');
+  const [deleteMsgId, setDeleteMsgId] = useState<number | null>(null);
+  const [deletingMsg, setDeletingMsg] = useState(false);
 
   if (mode === 'team') {
     const handleAdd = async (e: React.FormEvent) => {
@@ -1600,50 +1611,426 @@ export function AdminCommunityTabs({
   }
 
   // Messages
+  const handleSaveReply = async (e: React.FormEvent, msg: ContactMessage) => {
+    e.preventDefault();
+    const cleanReply = replyText.trim();
+    if (!cleanReply) {
+      setReplyError('Tulis isi balasan terlebih dahulu.');
+      return;
+    }
+    setReplySaving(true);
+    setReplyError('');
+    try {
+      const res = await fetch(`/api/admin/messages/${msg.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ admin_reply_note: cleanReply, is_read: true }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReplyError(json.error || 'Gagal menyimpan balasan.');
+        return;
+      }
+      setReplyingId(null);
+      setReplyText('');
+      await onRefresh();
+    } finally {
+      setReplySaving(false);
+    }
+  };
+
+  const handleSaveEditedMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMsg) return;
+    setEditMsgSaving(true);
+    setEditMsgError('');
+    try {
+      const res = await fetch(`/api/admin/messages/${editingMsg.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({
+          name: editingMsg.name,
+          email: editingMsg.email,
+          whatsapp: editingMsg.whatsapp,
+          subject: editingMsg.subject,
+          message: editingMsg.message,
+          is_read: editingMsg.is_read,
+          admin_reply_note: editingMsg.admin_reply_note,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setEditMsgError(json.error || 'Gagal memperbarui pesan.');
+        return;
+      }
+      setEditingMsg(null);
+      await onRefresh();
+    } finally {
+      setEditMsgSaving(false);
+    }
+  };
+
+  const confirmDeleteMessage = async () => {
+    if (deleteMsgId == null) return;
+    setDeletingMsg(true);
+    try {
+      const res = await fetch(`/api/admin/messages/${deleteMsgId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.ok) {
+        if (replyingId === deleteMsgId) {
+          setReplyingId(null);
+          setReplyText('');
+        }
+        if (editingMsg?.id === deleteMsgId) {
+          setEditingMsg(null);
+        }
+        setDeleteMsgId(null);
+        await onRefresh();
+      }
+    } finally {
+      setDeletingMsg(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <h2 className="text-lg font-bold text-[#123B67]">Pesan Kontak Masuk ({messages.length})</h2>
       <div className="space-y-3">
-        {messages.map((m) => (
-          <div key={m.id} className={`p-4 rounded-xl border text-xs space-y-2 ${m.is_read ? 'bg-white border-slate-200' : 'bg-sky-50/50 border-[#1687C9]/40'}`}>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="font-bold text-[#123B67]">{m.subject}</p>
-                <p className="text-slate-500">{m.name} · {m.email} · {m.whatsapp}</p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={buildWhatsAppLink(m.whatsapp, `Halo ${m.name}, membalas pesan Anda di Travelerspapua terkait "${m.subject}": `)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 font-semibold"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>Balas WA</span>
-                </a>
-                {!m.is_read && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await fetch(`/api/admin/messages/${m.id}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-                        body: JSON.stringify({ is_read: true }),
-                      });
-                      await onRefresh();
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[#123B67] font-semibold cursor-pointer"
+        {messages.length === 0 ? (
+          <div className="p-6 bg-white border border-slate-200 rounded-xl text-center text-xs text-slate-500">
+            Belum ada pesan kontak masuk.
+          </div>
+        ) : (
+          messages.map((m) => {
+            const isReplying = replyingId === m.id;
+            const isEditing = editingMsg?.id === m.id;
+            const defaultWaMsg = `Halo ${m.name}, membalas pesan Anda di Travelerspapua terkait "${m.subject}": ${
+              (isReplying ? replyText : m.admin_reply_note) || ''
+            }`.trim();
+            const mailtoHref = `mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent(
+              `Re: ${m.subject}`
+            )}&body=${encodeURIComponent(
+              `Halo ${m.name},\n\nMenanggapi pesan Anda di Travelerspapua:\n${
+                (isReplying ? replyText : m.admin_reply_note) || ''
+              }\n\nSalam,\nTim Travelerspapua`
+            )}`;
+
+            return (
+              <div
+                key={m.id}
+                data-testid={`contact-message-card-${m.id}`}
+                className={`p-4 rounded-xl border text-xs space-y-3 ${
+                  m.is_read ? 'bg-white border-slate-200' : 'bg-sky-50/50 border-[#1687C9]/40'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start sm:justify-between gap-3">
+                  <div className="space-y-1 min-w-0 flex-1 sm:min-w-[220px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-bold text-[#123B67] break-words">{m.subject}</p>
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+                          m.is_read ? 'bg-slate-100 text-slate-600' : 'bg-[#1687C9]/15 text-[#123B67]'
+                        }`}
+                      >
+                        {m.is_read ? 'Dibaca' : 'Baru'}
+                      </span>
+                      {m.admin_reply_note && (
+                        <span className="px-2 py-0.5 rounded font-semibold text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Sudah Dibalas
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-500 break-words">
+                      {m.name} · {m.email} · {m.whatsapp}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0 max-w-full">
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMsg(null);
+                          setReplyError('');
+                          if (isReplying) {
+                            setReplyingId(null);
+                            setReplyText('');
+                          } else {
+                            setReplyingId(m.id);
+                            setReplyText(m.admin_reply_note || '');
+                          }
+                        }}
+                        aria-label={`Balas pesan ${m.name}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1687C9] text-white hover:bg-[#123B67] font-semibold cursor-pointer"
+                      >
+                        <Reply className="w-3.5 h-3.5" />
+                        <span>{m.admin_reply_note ? 'Edit Balasan' : 'Balas'}</span>
+                      </button>
+                    )}
+
+                    <a
+                      href={buildWhatsAppLink(m.whatsapp, defaultWaMsg)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-semibold"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Balas WA</span>
+                    </a>
+
+                    <a
+                      href={mailtoHref}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-[#123B67] hover:bg-slate-200 font-semibold"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Email</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await fetch(`/api/admin/messages/${m.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+                          body: JSON.stringify({ is_read: !m.is_read }),
+                        });
+                        await onRefresh();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[#123B67] hover:bg-slate-50 font-semibold cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{m.is_read ? 'Tandai Baru' : 'Tandai Dibaca'}</span>
+                    </button>
+
+                    {isSuperAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplyingId(null);
+                            setEditMsgError('');
+                            setEditingMsg(isEditing ? null : { ...m });
+                          }}
+                          aria-label={`Edit pesan ${m.name}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[#123B67] hover:bg-slate-50 font-semibold cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[#1687C9]" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteMsgId(m.id)}
+                          aria-label={`Hapus pesan ${m.name}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 font-semibold cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {!isEditing && (
+                  <p className="text-slate-700 leading-relaxed whitespace-pre-line">{m.message}</p>
+                )}
+
+                {m.admin_reply_note && !isReplying && !isEditing && (
+                  <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200/80 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-800">
+                      <span>Balasan {m.replied_by || 'Super Admin'}</span>
+                      {m.replied_at && (
+                        <span className="font-mono text-emerald-700/80">
+                          {new Date(m.replied_at).toLocaleString('id-ID')}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-700 leading-relaxed whitespace-pre-line">{m.admin_reply_note}</p>
+                  </div>
+                )}
+
+                {isSuperAdmin && isReplying && (
+                  <form
+                    onSubmit={(e) => handleSaveReply(e, m)}
+                    className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5"
                   >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Tandai Dibaca</span>
-                  </button>
+                    <div className="flex items-center justify-between">
+                      <label htmlFor={`reply-msg-${m.id}`} className="font-bold text-[#123B67]">
+                        Balas Pesan {m.name}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyingId(null);
+                          setReplyText('');
+                          setReplyError('');
+                        }}
+                        className="text-slate-400 hover:text-[#123B67] cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <textarea
+                      id={`reply-msg-${m.id}`}
+                      rows={3}
+                      required
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      placeholder="Tulis balasan resmi untuk pesan kontak ini..."
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                    />
+                    {replyError && <p className="text-rose-600 font-medium">{replyError}</p>}
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyingId(null);
+                          setReplyText('');
+                          setReplyError('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 font-semibold cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={replySaving}
+                        className="px-4 py-1.5 rounded-lg bg-[#123B67] hover:bg-[#1687C9] text-white font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        {replySaving ? 'Menyimpan...' : 'Simpan Balasan'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {isSuperAdmin && isEditing && editingMsg && (
+                  <form
+                    onSubmit={handleSaveEditedMessage}
+                    className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                      <span className="font-bold text-[#123B67]">Edit Pesan Kontak</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMsg(null);
+                          setEditMsgError('');
+                        }}
+                        className="text-slate-400 hover:text-[#123B67] cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-[#123B67] mb-1">Nama Pengirim *</label>
+                        <input
+                          type="text"
+                          required
+                          value={editingMsg.name}
+                          onChange={(e) => setEditingMsg({ ...editingMsg, name: e.target.value })}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[#123B67] mb-1">Email *</label>
+                        <input
+                          type="email"
+                          required
+                          value={editingMsg.email}
+                          onChange={(e) => setEditingMsg({ ...editingMsg, email: e.target.value })}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[#123B67] mb-1">WhatsApp *</label>
+                        <input
+                          type="text"
+                          required
+                          value={editingMsg.whatsapp}
+                          onChange={(e) => setEditingMsg({ ...editingMsg, whatsapp: e.target.value })}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[#123B67] mb-1">Subjek *</label>
+                        <input
+                          type="text"
+                          required
+                          value={editingMsg.subject}
+                          onChange={(e) => setEditingMsg({ ...editingMsg, subject: e.target.value })}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#123B67] mb-1">Isi Pesan *</label>
+                      <textarea
+                        rows={3}
+                        required
+                        value={editingMsg.message}
+                        onChange={(e) => setEditingMsg({ ...editingMsg, message: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#123B67] mb-1">Catatan Balasan Admin</label>
+                      <textarea
+                        rows={2}
+                        value={editingMsg.admin_reply_note || ''}
+                        onChange={(e) => setEditingMsg({ ...editingMsg, admin_reply_note: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    {editMsgError && <p className="text-rose-600 font-medium">{editMsgError}</p>}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-[#123B67]">
+                        <input
+                          type="checkbox"
+                          checked={editingMsg.is_read}
+                          onChange={(e) => setEditingMsg({ ...editingMsg, is_read: e.target.checked })}
+                        />
+                        <span>Sudah dibaca</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMsg(null);
+                            setEditMsgError('');
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 font-semibold cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={editMsgSaving}
+                          className="px-4 py-1.5 rounded-lg bg-[#123B67] hover:bg-[#1687C9] text-white font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {editMsgSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
                 )}
               </div>
-            </div>
-            <p className="text-slate-700 leading-relaxed">{m.message}</p>
-          </div>
-        ))}
+            );
+          })
+        )}
       </div>
+
+      <ConfirmDeleteModal
+        open={deleteMsgId != null}
+        title="Hapus Pesan Kontak"
+        itemLabel={messages.find((m) => m.id === deleteMsgId)?.subject || 'Pesan Kontak'}
+        description="Tindakan ini akan menghapus pesan kontak masuk secara permanen beserta catatan balasannya."
+        busy={deletingMsg}
+        onClose={() => setDeleteMsgId(null)}
+        onConfirm={confirmDeleteMessage}
+      />
     </div>
   );
 }

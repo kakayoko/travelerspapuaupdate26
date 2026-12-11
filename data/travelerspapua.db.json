@@ -97,7 +97,7 @@
       "password_hash": "ee78ac31683b5a83f3e6fff1e58a490e:453c1f4ab09184874b709b887766387870792426534fba546dec794efab0180db40b245d766602db695b46f350a994f1a7e2fe0eefa162f88b3505ff98de4297",
       "created_at": "2026-12-09T06:15:16.636Z",
       "updated_at": "2026-12-09T06:15:16.636Z",
-      "last_login_at": "2026-12-11T14:08:53.717Z"
+      "last_login_at": "2026-12-11T14:26:01.908Z"
     },
     {
       "id": 2,
@@ -117,7 +117,7 @@
       "password_hash": "197dc2cf6e5f235a7a799414ad178d1f:23bf14cbe3c00bc397c82f1c1979b071b0f612523796c39e98bd1eba475408caef830276e2907ea392bb0aafb812985dad9abbca6bab5e5e8d368d51381ea2d1",
       "created_at": "2026-12-09T06:15:16.636Z",
       "updated_at": "2026-12-09T06:15:16.636Z",
-      "last_login_at": "2026-12-10T14:54:21.296Z"
+      "last_login_at": "2026-12-11T14:24:43.078Z"
     },
     {
       "id": 3,
@@ -3293,8 +3293,8 @@
       "message": "Halo tim Travelerspapua, apakah kapal cepat Sorong-Waisai tetap berjalan dua kali sehari pada akhir Desember?",
       "is_read": false,
       "admin_reply_note": "",
-      "created_at": "2026-12-09T06:15:16.636Z",
-      "updated_at": "2026-12-09T06:15:16.636Z"
+      "created_at": "2026-12-11T14:24:22.342Z",
+      "updated_at": "2026-12-11T14:24:22.342Z"
     }
   ],
   "website_settings": {
@@ -3380,7 +3380,7 @@
         "is_active": true
       }
     ],
-    "visitor_count": 1536,
+    "visitor_count": 1548,
     "updated_at": "2026-12-09T06:15:16.636Z",
     "translations": {
       "en": {
@@ -3480,6 +3480,234 @@
   },
   "translations": {},
   "activity_logs": [
+    {
+      "id": 71,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_DELETED",
+      "entity_type": "contact_message",
+      "entity_id": "2",
+      "details": "Menghapus pesan kontak dari Siti Uji Pesan (Uji Edit Berhasil).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:26:11.698Z"
+    },
+    {
+      "id": 70,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_UPDATED",
+      "entity_type": "contact_message",
+      "entity_id": "2",
+      "details": "Memperbarui pesan kontak dari Siti Uji Pesan (Uji Edit Berhasil).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:26:08.429Z"
+    },
+    {
+      "id": 69,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_REPLIED",
+      "entity_type": "contact_message",
+      "entity_id": "2",
+      "details": "Membalas pesan kontak dari Siti Uji Pesan (Uji Balas Edit Hapus).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:26:03.662Z"
+    },
+    {
+      "id": 68,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "1",
+      "details": "Login sebagai super_admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:26:01.908Z"
+    },
+    {
+      "id": 67,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_DELETED",
+      "entity_type": "contact_message",
+      "entity_id": "2",
+      "details": "Menghapus pesan kontak dari Siti Uji Pesan (Uji Balas Edit Hapus).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:25:57.971Z"
+    },
+    {
+      "id": 66,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_DELETED",
+      "entity_type": "contact_message",
+      "entity_id": "3",
+      "details": "Menghapus pesan kontak dari Siti Uji Pesan (Uji Balas Edit Hapus).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:25:57.967Z"
+    },
+    {
+      "id": 65,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_DELETED",
+      "entity_type": "contact_message",
+      "entity_id": "4",
+      "details": "Menghapus pesan kontak dari Siti Uji Pesan (Uji Balas Edit Hapus).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:25:57.963Z"
+    },
+    {
+      "id": 64,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "1",
+      "details": "Login sebagai super_admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:25:57.948Z"
+    },
+    {
+      "id": 63,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "1",
+      "details": "Login sebagai super_admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:25:41.811Z"
+    },
+    {
+      "id": 62,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "1",
+      "details": "Login sebagai super_admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:25:38.082Z"
+    },
+    {
+      "id": 61,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "1",
+      "details": "Login sebagai super_admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:25:25.249Z"
+    },
+    {
+      "id": 60,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "1",
+      "details": "Login sebagai super_admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:25:25.103Z"
+    },
+    {
+      "id": 59,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "1",
+      "details": "Login sebagai super_admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:24:43.189Z"
+    },
+    {
+      "id": 58,
+      "user_id": 2,
+      "user_name": "Koordinator Waisai",
+      "user_role": "admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "2",
+      "details": "Login sebagai admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:24:43.079Z"
+    },
+    {
+      "id": 57,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_DELETED",
+      "entity_type": "contact_message",
+      "entity_id": "1",
+      "details": "Menghapus pesan kontak dari Rizky Pratama (Pertanyaan jadwal kapal akhir tahun).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:23:17.870Z"
+    },
+    {
+      "id": 56,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_DELETED",
+      "entity_type": "contact_message",
+      "entity_id": "2",
+      "details": "Menghapus pesan kontak dari Bima Nugraha (Tanya Paket Piaynemo & Kabui Januari (Updated)).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:23:00.813Z"
+    },
+    {
+      "id": 55,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_UPDATED",
+      "entity_type": "contact_message",
+      "entity_id": "2",
+      "details": "Memperbarui pesan kontak dari Bima Nugraha (Tanya Paket Piaynemo & Kabui Januari (Updated)).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:22:56.308Z"
+    },
+    {
+      "id": 54,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "MESSAGE_REPLIED",
+      "entity_type": "contact_message",
+      "entity_id": "2",
+      "details": "Membalas pesan kontak dari Bima Nugraha (Tanya Paket Piaynemo Januari).",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:22:55.671Z"
+    },
+    {
+      "id": 53,
+      "user_id": 1,
+      "user_name": "Founder Travelerspapua",
+      "user_role": "super_admin",
+      "action": "LOGIN",
+      "entity_type": "auth",
+      "entity_id": "1",
+      "details": "Login sebagai super_admin.",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-12-11T14:22:52.051Z"
+    },
     {
       "id": 52,
       "user_id": 1,

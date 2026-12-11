@@ -21,9 +21,14 @@ import {
   slugify,
   validateBookingInput,
   validateContactInput,
+  validateContactMessageEdit,
   validateEbookOrderInput,
   validateTestimonialInput,
   validateNewUserInput,
+  validateUserEditInput,
+  validatePasswordResetRequestInput,
+  validatePasswordResetConfirmInput,
+  canDeleteUserPassword,
   summarizeRegisteredUsers,
   canDeleteUser,
 } from './src/utils/validation';
@@ -371,7 +376,17 @@ async function startServer() {
     }
     const db = getDb();
     const user = db.users.find((u) => u.email.toLowerCase() === email);
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    if (!user) {
+      res.status(401).json({ error: 'Email atau password salah.' });
+      return;
+    }
+    if (!user.password_hash || user.password_hash.trim() === '') {
+      res.status(403).json({
+        error: 'Password akun Anda telah dihapus atau direset oleh Super Admin. Silakan ajukan kode reset melalui portal Lupa Password.',
+      });
+      return;
+    }
+    if (!verifyPassword(password, user.password_hash)) {
       res.status(401).json({ error: 'Email atau password salah.' });
       return;
     }
@@ -440,7 +455,8 @@ async function startServer() {
       return;
     }
     user.password_hash = hashPassword(newPassword);
-    user.updated_at = new Date().toISOString();
+    user.password_updated_at = new Date().toISOString();
+    user.updated_at = user.password_updated_at;
     appendLog(db, {
       user_id: user.id,
       user_name: user.name,
@@ -452,6 +468,143 @@ async function startServer() {
     });
     saveDb(db);
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/forgot-password-request', rateLimit('forgot_password_req', 10, 60_000), (req, res) => {
+    const validation = validatePasswordResetRequestInput({
+      requester_name: req.body?.requester_name,
+      email: req.body?.email,
+      whatsapp: req.body?.whatsapp,
+    });
+    if (!validation.valid) {
+      const firstErr = Object.values(validation.errors)[0] || 'Data permintaan lupa password belum valid.';
+      res.status(400).json({ error: firstErr, errors: validation.errors });
+      return;
+    }
+
+    const db = getDb();
+    const normalizedEmail = String(req.body.email).trim().toLowerCase();
+    const matchedUser = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+    const now = new Date().toISOString();
+    const requestCode = `RST-${crypto.randomInt(100000, 999999)}`;
+    const hint = req.body?.account_type_hint;
+    const accountTypeHint =
+      hint === 'admin' || hint === 'agent' || hint === 'guest' || hint === 'super_admin' ? hint : undefined;
+
+    const record = {
+      id: nextId(db.password_resets),
+      request_code: requestCode,
+      user_id: matchedUser?.id ?? null,
+      user_name_matched: matchedUser?.name,
+      user_role_slug: matchedUser?.role_slug ?? ('unknown' as const),
+      requester_name: String(req.body.requester_name).trim(),
+      email: normalizedEmail,
+      whatsapp: String(req.body.whatsapp).trim(),
+      account_type_hint: accountTypeHint,
+      note: String(req.body?.note || '').trim(),
+      status: 'pending' as const,
+      created_at: now,
+      updated_at: now,
+    };
+
+    db.password_resets.unshift(record);
+    pushNotification(db, {
+      recipient_user_id: null,
+      recipient_role: 'super_admin',
+      title: 'Permintaan Lupa Password Baru',
+      message: `${record.requester_name} (${record.email}) meminta izin buat password baru ke WhatsApp ${record.whatsapp}.`,
+      category: 'system',
+      link_tab: 'users',
+    });
+    appendLog(db, {
+      user_id: matchedUser?.id ?? null,
+      user_name: record.requester_name,
+      user_role: matchedUser?.role_slug,
+      action: 'PASSWORD_RESET_REQUESTED',
+      entity_type: 'password_reset',
+      entity_id: requestCode,
+      details: `Permintaan lupa password untuk ${record.email} (WhatsApp: ${record.whatsapp}).`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+
+    res.status(201).json({
+      request_code: requestCode,
+      admin_whatsapp: db.website_settings.whatsapp_number,
+      message:
+        'Permintaan reset password berhasil dikirim ke Super Admin. Super Admin akan memeriksa dan mengirimkan kode izin buat password baru ke nomor WhatsApp Anda.',
+    });
+  });
+
+  app.post('/api/auth/reset-password-confirm', rateLimit('forgot_password_confirm', 15, 60_000), (req, res) => {
+    const validation = validatePasswordResetConfirmInput({
+      email: req.body?.email,
+      reset_code: req.body?.reset_code,
+      new_password: req.body?.new_password,
+      confirm_password: req.body?.confirm_password,
+    });
+    if (!validation.valid) {
+      const firstErr = Object.values(validation.errors)[0] || 'Data pembuatan password baru belum valid.';
+      res.status(400).json({ error: firstErr, errors: validation.errors });
+      return;
+    }
+
+    const db = getDb();
+    const normalizedEmail = String(req.body.email).trim().toLowerCase();
+    const normalizedCode = String(req.body.reset_code).trim().toUpperCase();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+
+    const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+    const matchingReq = db.password_resets.find((r) => {
+      if (r.email.toLowerCase() !== normalizedEmail) return false;
+      if (r.status !== 'approved' || !r.reset_code) return false;
+      if (r.expires_at && new Date(r.expires_at).getTime() < nowMs) return false;
+      return r.reset_code.trim().toUpperCase() === normalizedCode;
+    });
+
+    if (!user || !matchingReq) {
+      res.status(400).json({
+        error: 'Kode izin reset tidak valid, belum disetujui Super Admin, atau sudah kedaluwarsa.',
+      });
+      return;
+    }
+
+    user.password_hash = hashPassword(String(req.body.new_password));
+    user.password_updated_at = now;
+    user.updated_at = now;
+
+    matchingReq.status = 'completed';
+    matchingReq.completed_at = now;
+    matchingReq.updated_at = now;
+
+    // Complete any older approved reset requests for the same email
+    for (const item of db.password_resets) {
+      if (item.id !== matchingReq.id && item.email.toLowerCase() === normalizedEmail && item.status === 'approved') {
+        item.status = 'completed';
+        item.completed_at = now;
+        item.updated_at = now;
+      }
+    }
+
+    destroyUserSessions(user.id);
+    appendLog(db, {
+      user_id: user.id,
+      user_name: user.name,
+      user_role: user.role_slug,
+      action: 'PASSWORD_RESET_COMPLETED',
+      entity_type: 'user',
+      entity_id: String(user.id),
+      details: `Membuat password baru menggunakan kode izin ${matchingReq.request_code} dari Super Admin.`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+
+    res.json({
+      ok: true,
+      role_slug: user.role_slug,
+      message: 'Password baru berhasil dibuat! Silakan masuk menggunakan password baru Anda.',
+    });
   });
 
   // ========================
@@ -1281,7 +1434,7 @@ async function startServer() {
     res.json({ messages: getDb().contact_messages });
   });
 
-  app.patch('/api/admin/messages/:id', requireAuth, requirePermission('manage_messages'), (req, res) => {
+  app.patch('/api/admin/messages/:id', requireAuth, requirePermission('manage_messages'), (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
     const db = getDb();
     const msg = db.contact_messages.find((m) => m.id === id);
@@ -1289,11 +1442,103 @@ async function startServer() {
       res.status(404).json({ error: 'Pesan tidak ditemukan.' });
       return;
     }
-    if (typeof req.body.is_read === 'boolean') msg.is_read = req.body.is_read;
-    if (typeof req.body.admin_reply_note === 'string') msg.admin_reply_note = req.body.admin_reply_note;
+    if (typeof req.body.is_read === 'boolean') {
+      msg.is_read = req.body.is_read;
+    }
+    if (typeof req.body.admin_reply_note === 'string') {
+      const nextReply = req.body.admin_reply_note.trim();
+      msg.admin_reply_note = nextReply;
+      if (nextReply) {
+        msg.replied_by = req.authUser?.name || 'Super Admin';
+        msg.replied_at = new Date().toISOString();
+        if (typeof req.body.is_read !== 'boolean') {
+          msg.is_read = true;
+        }
+        appendLog(db, {
+          user_id: req.authUser!.id,
+          user_name: req.authUser!.name,
+          user_role: req.authUser!.role_slug,
+          action: 'MESSAGE_REPLIED',
+          entity_type: 'contact_message',
+          entity_id: String(id),
+          details: `Membalas pesan kontak dari ${msg.name} (${msg.subject}).`,
+          ip_address: req.ip || '',
+        });
+      }
+    }
     msg.updated_at = new Date().toISOString();
     saveDb(db);
     res.json({ message: msg });
+  });
+
+  app.put('/api/admin/messages/:id', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const idx = db.contact_messages.findIndex((m) => m.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Pesan tidak ditemukan.' });
+      return;
+    }
+    const check = validateContactMessageEdit(req.body);
+    if (!check.valid) {
+      res.status(400).json({ error: Object.values(check.errors)[0], errors: check.errors });
+      return;
+    }
+    const existing = db.contact_messages[idx];
+    const nextReply =
+      typeof req.body.admin_reply_note === 'string'
+        ? req.body.admin_reply_note.trim()
+        : existing.admin_reply_note;
+    const replyChanged = nextReply !== (existing.admin_reply_note || '');
+    const updated = {
+      ...existing,
+      name: String(req.body.name).trim(),
+      email: String(req.body.email).trim(),
+      whatsapp: String(req.body.whatsapp).trim(),
+      subject: String(req.body.subject).trim(),
+      message: String(req.body.message).trim(),
+      is_read: typeof req.body.is_read === 'boolean' ? req.body.is_read : existing.is_read,
+      admin_reply_note: nextReply,
+      replied_by: nextReply && replyChanged ? req.authUser?.name || existing.replied_by : existing.replied_by,
+      replied_at: nextReply && replyChanged ? new Date().toISOString() : existing.replied_at,
+      updated_at: new Date().toISOString(),
+    };
+    db.contact_messages[idx] = updated;
+    appendLog(db, {
+      user_id: req.authUser!.id,
+      user_name: req.authUser!.name,
+      user_role: req.authUser!.role_slug,
+      action: 'MESSAGE_UPDATED',
+      entity_type: 'contact_message',
+      entity_id: String(id),
+      details: `Memperbarui pesan kontak dari ${updated.name} (${updated.subject}).`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+    res.json({ message: updated });
+  });
+
+  app.delete('/api/admin/messages/:id', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const idx = db.contact_messages.findIndex((m) => m.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Pesan tidak ditemukan.' });
+      return;
+    }
+    const [removed] = db.contact_messages.splice(idx, 1);
+    appendLog(db, {
+      user_id: req.authUser!.id,
+      user_name: req.authUser!.name,
+      user_role: req.authUser!.role_slug,
+      action: 'MESSAGE_DELETED',
+      entity_type: 'contact_message',
+      entity_id: String(id),
+      details: `Menghapus pesan kontak dari ${removed.name} (${removed.subject}).`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+    res.json({ ok: true });
   });
 
   // Website Settings, SEO, Translations, Users & Roles (Super Admin)
@@ -1358,6 +1603,7 @@ async function startServer() {
     res.json({
       users: safeUsers,
       roles: db.roles,
+      password_resets: db.password_resets,
       summary: summarizeRegisteredUsers(safeUsers),
     });
   });
@@ -1369,8 +1615,10 @@ async function startServer() {
       'ID User',
       'Nama Lengkap',
       'Email',
+      'No. HP / WhatsApp',
       'Role',
       'Status Akun',
+      'Status Password',
       'Login Terakhir',
       'Tanggal Terdaftar',
     ];
@@ -1381,6 +1629,7 @@ async function startServer() {
           u.id,
           u.name,
           u.email,
+          u.phone || '-',
           u.role_slug === 'super_admin'
             ? 'Super Admin'
             : u.role_slug === 'admin'
@@ -1389,6 +1638,7 @@ async function startServer() {
                 ? 'Agent Travel'
                 : 'Guest / Tamu',
           u.is_active ? 'Aktif' : 'Nonaktif',
+          u.has_password ? 'Terpasang' : 'Dihapus / Terkunci',
           u.last_login_at ? new Date(u.last_login_at).toLocaleString('id-ID') : 'Belum pernah login',
           new Date(u.created_at).toLocaleString('id-ID'),
         ]
@@ -1415,7 +1665,7 @@ async function startServer() {
     }
 
     const db = getDb();
-    const { name, email, password, role_id, permissions } = req.body;
+    const { name, email, password, role_id, permissions, phone } = req.body;
     const normalizedEmail = String(email).trim().toLowerCase();
     if (db.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
       res.status(400).json({ error: 'Email sudah terdaftar.' });
@@ -1431,11 +1681,13 @@ async function startServer() {
       id: nextId(db.users),
       name: String(name).trim(),
       email: normalizedEmail,
+      phone: phone ? String(phone).trim() : undefined,
       role_id: role.id,
       role_slug: role.slug,
       permissions: Array.isArray(permissions) ? permissions : role.permissions,
       is_active: true,
       password_hash: hashPassword(String(password)),
+      password_updated_at: now,
       created_at: now,
       updated_at: now,
     };
@@ -1451,6 +1703,341 @@ async function startServer() {
     });
     saveDb(db);
     res.status(201).json({ user: sanitizeUser(user) });
+  });
+
+  app.put('/api/admin/users/:id', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'ID user tidak valid.' });
+      return;
+    }
+    const validation = validateUserEditInput({
+      name: req.body?.name,
+      email: req.body?.email,
+      phone: req.body?.phone,
+      role_id: Number(req.body?.role_id),
+    });
+    if (!validation.valid) {
+      const firstErr = Object.values(validation.errors)[0] || 'Data user tidak valid.';
+      res.status(400).json({ error: firstErr, errors: validation.errors });
+      return;
+    }
+
+    const db = getDb();
+    const user = db.users.find((u) => u.id === id);
+    if (!user) {
+      res.status(404).json({ error: 'User tidak ditemukan.' });
+      return;
+    }
+
+    const nextEmail = String(req.body.email).trim().toLowerCase();
+    if (db.users.some((u) => u.id !== id && u.email.toLowerCase() === nextEmail)) {
+      res.status(400).json({ error: 'Email sudah digunakan oleh akun lain.' });
+      return;
+    }
+
+    const nextRole = db.roles.find((r) => r.id === Number(req.body.role_id));
+    if (!nextRole) {
+      res.status(400).json({ error: 'Role tidak ditemukan.' });
+      return;
+    }
+
+    if (user.id === req.authUser!.id && nextRole.slug !== 'super_admin') {
+      res.status(400).json({ error: 'Tidak dapat mengubah role Super Admin pada akun yang sedang Anda gunakan.' });
+      return;
+    }
+    if (user.role_slug === 'super_admin' && nextRole.slug !== 'super_admin') {
+      const otherActive = db.users.filter((u) => u.role_slug === 'super_admin' && u.is_active && u.id !== user.id);
+      if (otherActive.length === 0) {
+        res.status(400).json({ error: 'Minimal harus tersisa satu akun Super Admin aktif.' });
+        return;
+      }
+    }
+
+    const nextActive = typeof req.body?.is_active === 'boolean' ? req.body.is_active : user.is_active;
+    if (!nextActive && user.id === req.authUser!.id) {
+      res.status(400).json({ error: 'Tidak dapat menonaktifkan akun yang sedang Anda gunakan.' });
+      return;
+    }
+
+    const prevEmail = user.email;
+    const roleChanged = user.role_id !== nextRole.id;
+    user.name = String(req.body.name).trim();
+    user.email = nextEmail;
+    user.phone = req.body?.phone ? String(req.body.phone).trim() : '';
+    user.role_id = nextRole.id;
+    user.role_slug = nextRole.slug;
+    if (roleChanged) {
+      user.permissions = nextRole.permissions;
+    }
+    user.is_active = nextActive;
+    if (!user.is_active) {
+      destroyUserSessions(user.id);
+    }
+    user.updated_at = new Date().toISOString();
+
+    const agentProf = db.agent_profiles.find((a) => a.user_id === user.id || a.email.toLowerCase() === prevEmail.toLowerCase());
+    if (agentProf) {
+      agentProf.email = user.email;
+      if (user.phone) agentProf.phone = user.phone;
+      agentProf.updated_at = user.updated_at;
+    }
+    const guestProf = db.guest_profiles.find((g) => g.user_id === user.id || g.email.toLowerCase() === prevEmail.toLowerCase());
+    if (guestProf) {
+      guestProf.full_name = user.name;
+      guestProf.email = user.email;
+      if (user.phone) {
+        guestProf.phone = user.phone;
+        guestProf.whatsapp = user.phone;
+      }
+      guestProf.updated_at = user.updated_at;
+    }
+
+    appendLog(db, {
+      user_id: req.authUser!.id,
+      user_name: req.authUser!.name,
+      action: 'USER_UPDATED',
+      entity_type: 'user',
+      entity_id: String(user.id),
+      details: `Memperbarui profil/role akun ${user.email} (${nextRole.name}).`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+    res.json({ user: sanitizeUser(user) });
+  });
+
+  app.put('/api/admin/users/:id/password', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'ID user tidak valid.' });
+      return;
+    }
+    const newPassword = String(req.body?.new_password || '');
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'Password baru minimal 8 karakter.' });
+      return;
+    }
+    const db = getDb();
+    const user = db.users.find((u) => u.id === id);
+    if (!user) {
+      res.status(404).json({ error: 'User tidak ditemukan.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    user.password_hash = hashPassword(newPassword);
+    user.password_updated_at = now;
+    user.updated_at = now;
+
+    if (user.id !== req.authUser!.id) {
+      destroyUserSessions(user.id);
+    }
+
+    const resolveReqId = Number(req.body?.resolve_request_id);
+    if (resolveReqId > 0) {
+      const resetReq = db.password_resets.find((r) => r.id === resolveReqId);
+      if (resetReq) {
+        resetReq.status = 'completed';
+        resetReq.completed_at = now;
+        resetReq.approved_by = resetReq.approved_by || req.authUser!.name;
+        resetReq.updated_at = now;
+      }
+    } else {
+      for (const r of db.password_resets) {
+        if (r.email.toLowerCase() === user.email.toLowerCase() && (r.status === 'pending' || r.status === 'approved')) {
+          r.status = 'completed';
+          r.completed_at = now;
+          r.approved_by = r.approved_by || req.authUser!.name;
+          r.updated_at = now;
+        }
+      }
+    }
+
+    appendLog(db, {
+      user_id: req.authUser!.id,
+      user_name: req.authUser!.name,
+      action: 'USER_PASSWORD_UPDATED_BY_SUPERADMIN',
+      entity_type: 'user',
+      entity_id: String(user.id),
+      details: `Super Admin memperbarui password untuk akun ${user.email} (${user.role_slug}).`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+    res.json({ user: sanitizeUser(user), message: `Password untuk ${user.name} berhasil diubah.` });
+  });
+
+  app.delete('/api/admin/users/:id/password', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'ID user tidak valid.' });
+      return;
+    }
+    const db = getDb();
+    const check = canDeleteUserPassword(db.users, id, req.authUser!.id);
+    if (!check.allowed) {
+      res.status(400).json({ error: check.reason || 'Password tidak dapat dihapus.' });
+      return;
+    }
+    const user = db.users.find((u) => u.id === id)!;
+    const now = new Date().toISOString();
+    user.password_hash = '';
+    user.password_updated_at = now;
+    user.updated_at = now;
+    destroyUserSessions(user.id);
+
+    appendLog(db, {
+      user_id: req.authUser!.id,
+      user_name: req.authUser!.name,
+      action: 'USER_PASSWORD_DELETED_BY_SUPERADMIN',
+      entity_type: 'user',
+      entity_id: String(user.id),
+      details: `Super Admin menghapus/mencabut password akun ${user.email} (${user.role_slug}).`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+    res.json({ user: sanitizeUser(user), message: `Password untuk ${user.name} berhasil dihapus.` });
+  });
+
+  app.post('/api/admin/users/:id/issue-reset-code', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'ID user tidak valid.' });
+      return;
+    }
+    const db = getDb();
+    const user = db.users.find((u) => u.id === id);
+    if (!user) {
+      res.status(404).json({ error: 'User tidak ditemukan.' });
+      return;
+    }
+    const whatsapp = String(req.body?.whatsapp || user.phone || '').trim();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + 24 * 60 * 60 * 1000).toISOString();
+    const resetCode = `TP-${crypto.randomInt(100000, 999999)}`;
+    const requestCode = `RST-${crypto.randomInt(100000, 999999)}`;
+
+    const resetRequest = {
+      id: nextId(db.password_resets),
+      request_code: requestCode,
+      user_id: user.id,
+      user_name_matched: user.name,
+      user_role_slug: user.role_slug,
+      requester_name: user.name,
+      email: user.email,
+      whatsapp,
+      account_type_hint: user.role_slug,
+      note: 'Izin buat password baru diterbitkan langsung oleh Super Admin.',
+      status: 'approved' as const,
+      reset_code: resetCode,
+      approved_by: req.authUser!.name,
+      approved_at: now,
+      expires_at: expiresAt,
+      created_at: now,
+      updated_at: now,
+    };
+
+    db.password_resets.unshift(resetRequest);
+    appendLog(db, {
+      user_id: req.authUser!.id,
+      user_name: req.authUser!.name,
+      action: 'PASSWORD_RESET_CODE_ISSUED',
+      entity_type: 'password_reset',
+      entity_id: requestCode,
+      details: `Super Admin menerbitkan kode izin buat password baru untuk ${user.email}.`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+    res.status(201).json({ reset_request: resetRequest });
+  });
+
+  app.post('/api/admin/password-resets/:id/approve', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const resetReq = db.password_resets.find((r) => r.id === id);
+    if (!resetReq) {
+      res.status(404).json({ error: 'Permintaan lupa password tidak ditemukan.' });
+      return;
+    }
+    const user =
+      db.users.find((u) => u.id === resetReq.user_id) ||
+      db.users.find((u) => u.email.toLowerCase() === resetReq.email.toLowerCase());
+    if (!user) {
+      res.status(400).json({
+        error: `Email ${resetReq.email} belum terdaftar di sistem. Silakan buat akun atau hubungi pemohon via WhatsApp.`,
+      });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + 24 * 60 * 60 * 1000).toISOString();
+    const resetCode = `TP-${crypto.randomInt(100000, 999999)}`;
+
+    resetReq.user_id = user.id;
+    resetReq.user_name_matched = user.name;
+    resetReq.user_role_slug = user.role_slug;
+    if (req.body?.whatsapp && String(req.body.whatsapp).trim()) {
+      resetReq.whatsapp = String(req.body.whatsapp).trim();
+    }
+    resetReq.status = 'approved';
+    resetReq.reset_code = resetCode;
+    resetReq.approved_by = req.authUser!.name;
+    resetReq.approved_at = now;
+    resetReq.expires_at = expiresAt;
+    resetReq.updated_at = now;
+
+    appendLog(db, {
+      user_id: req.authUser!.id,
+      user_name: req.authUser!.name,
+      action: 'PASSWORD_RESET_APPROVED',
+      entity_type: 'password_reset',
+      entity_id: resetReq.request_code,
+      details: `Menyetujui permintaan lupa password ${resetReq.email} untuk pengiriman WhatsApp ke ${resetReq.whatsapp}.`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+    res.json({ reset_request: resetReq });
+  });
+
+  app.post('/api/admin/password-resets/:id/reject', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const resetReq = db.password_resets.find((r) => r.id === id);
+    if (!resetReq) {
+      res.status(404).json({ error: 'Permintaan lupa password tidak ditemukan.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    resetReq.status = 'rejected';
+    resetReq.rejection_reason = String(req.body?.reason || 'Ditolak oleh Super Admin.').trim();
+    resetReq.approved_by = req.authUser!.name;
+    resetReq.updated_at = now;
+
+    appendLog(db, {
+      user_id: req.authUser!.id,
+      user_name: req.authUser!.name,
+      action: 'PASSWORD_RESET_REJECTED',
+      entity_type: 'password_reset',
+      entity_id: resetReq.request_code,
+      details: `Menolak permintaan lupa password ${resetReq.email}.`,
+      ip_address: req.ip || '',
+    });
+    saveDb(db);
+    res.json({ reset_request: resetReq });
+  });
+
+  app.delete('/api/admin/password-resets/:id', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const idx = db.password_resets.findIndex((r) => r.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Permintaan lupa password tidak ditemukan.' });
+      return;
+    }
+    db.password_resets.splice(idx, 1);
+    saveDb(db);
+    res.json({ ok: true });
   });
 
   app.patch('/api/admin/users/:id', requireAuth, requireSuperAdmin, (req: AuthedRequest, res) => {

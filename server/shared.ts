@@ -68,8 +68,13 @@ export function parseCookies(cookieHeader?: string): Record<string, string> {
 
 export function getSessionToken(req: Request): string | null {
   const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    return authHeader.slice(7).trim();
+  if (typeof authHeader === 'string' && authHeader.trim() !== '') {
+    const trimmed = authHeader.trim();
+    if (/^bearer(?:\s+|$)/i.test(trimmed)) {
+      const token = trimmed.replace(/^bearer\s*/i, '').trim();
+      return token || null;
+    }
+    return null;
   }
   const cookies = parseCookies(req.headers.cookie);
   return cookies.tp_session || null;
@@ -84,8 +89,11 @@ export function destroyUserSessions(userId: number): void {
 }
 
 export function sanitizeUser(u: StoredUser): User {
-  const { password_hash: _ignored, ...safe } = u;
-  return safe;
+  const { password_hash, ...safe } = u;
+  return {
+    ...safe,
+    has_password: Boolean(password_hash && password_hash.trim().length > 0),
+  };
 }
 
 export interface AuthedRequest extends Request {

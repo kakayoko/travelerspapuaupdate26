@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Briefcase, Compass, Lock, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Briefcase, Compass, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
 
@@ -86,11 +86,11 @@ export function AdminLogin() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F4F8FB] px-4 py-8 sm:py-12">
+    <div className="min-h-screen flex items-center justify-center bg-[#F4F8FB] px-3.5 sm:px-4 py-6 sm:py-12">
       <div
         className={`w-full ${
           mode === 'register_agent' ? 'max-w-2xl' : 'max-w-lg'
-        } bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xs animate-tp-scale-in transition-all`}
+        } bg-white border border-slate-200 rounded-2xl p-5 sm:p-8 space-y-5 sm:space-y-6 shadow-xs animate-tp-scale-in transition-all`}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="w-11 h-11 rounded-xl bg-[#0B1526] text-sky-300 flex items-center justify-center shrink-0">
@@ -200,10 +200,22 @@ export function AdminLogin() {
               />
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500">{t('forgot.login_hint')}</span>
+              <button
+                type="button"
+                onClick={() => navigate('/lupa-password?from=admin')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[11px] font-semibold text-[#1687C9] hover:text-[#123B67] cursor-pointer transition-colors"
+              >
+                <KeyRound className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>{t('forgot.login_btn')}</span>
+              </button>
+            </div>
+
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 px-4 text-sm font-semibold text-white bg-[#123B67] hover:bg-[#1687C9] rounded-xl transition-colors disabled:opacity-60 cursor-pointer"
+              className="w-full min-h-[46px] py-3 px-4 text-sm font-semibold text-white bg-[#123B67] hover:bg-[#1687C9] rounded-xl transition-colors disabled:opacity-60 cursor-pointer"
             >
               {loading ? t('admin_login.checking') : t('admin_login.submit_login')}
             </button>
