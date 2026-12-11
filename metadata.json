@@ -1,0 +1,8 @@
+{
+  "name": "Travelerspapua",
+  "description": "Marketplace wisata dan manajemen perjalanan Raja Ampat – Papua yang menghubungkan wisatawan dengan pelaku usaha lokal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
